@@ -99,7 +99,7 @@
         },
         "icon": {
           "type": "string",
-          "maxLength": 40
+          "maxLength": 60000
         },
         "color": {
           "type": "string",
@@ -142,7 +142,7 @@
         },
         "icon": {
           "type": "string",
-          "maxLength": 40
+          "maxLength": 60000
         },
         "color": {
           "type": "string",
@@ -280,7 +280,7 @@
         },
         "icon": {
           "type": "string",
-          "maxLength": 40
+          "maxLength": 60000
         },
         "createdAt": {
           "type": "string",
@@ -347,7 +347,7 @@
           "format": "date-time"
         }
       },
-      "required": ["ownerId", "personName", "kind", "amount", "dueDate", "note", "isPaid", "createdAt", "updatedAt"]
+      "required": ["ownerId", "personName", "kind", "amount", "note", "isPaid", "createdAt", "updatedAt"]
     },
     "DebtPayment": {
       "title": "DebtPayment",

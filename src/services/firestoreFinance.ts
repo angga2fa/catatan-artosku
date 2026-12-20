@@ -1258,22 +1258,49 @@ export async function cloudUpdateDebt(
   const nextWallets = nextTx ? applyTransactionToWallets(revertedWallets, nextTx, 1) : revertedWallets;
 
   try {
+    const debtRef = doc(db, 'users', uid, 'debts', id);
+    const oldTxRef = oldLinkedTx ? doc(db, 'users', uid, 'transactions', oldLinkedTx.id) : null;
+    const [debtSnap, oldTxSnap] = await Promise.all([
+      getDoc(debtRef),
+      oldTxRef ? getDoc(oldTxRef) : Promise.resolve(null),
+    ]);
+
     const batch = writeBatch(db);
-    batch.update(doc(db, 'users', uid, 'debts', id), {
-      personName: mergedPerson,
-      kind: mergedKind,
-      amount: mergedAmount,
-      paidAmount: clampedPaid,
-      dueDate: mergedDueDate ?? deleteField(),
-      note: mergedNote,
-      isPaid: mergedIsPaid,
-      walletId: hasTargetWallet ? cleanWalletId : deleteField(),
-      transactionId: hasTargetWallet ? nextTxId : deleteField(),
-      updatedAt: serverTimestamp(),
-    });
+    if (debtSnap.exists()) {
+      batch.update(debtRef, {
+        personName: mergedPerson,
+        kind: mergedKind,
+        amount: mergedAmount,
+        paidAmount: clampedPaid,
+        dueDate: mergedDueDate ?? deleteField(),
+        note: mergedNote,
+        isPaid: mergedIsPaid,
+        walletId: hasTargetWallet ? cleanWalletId : deleteField(),
+        transactionId: hasTargetWallet ? nextTxId : deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const createPayload: Record<string, unknown> = {
+        ownerId: uid,
+        personName: mergedPerson,
+        kind: mergedKind,
+        amount: mergedAmount,
+        paidAmount: clampedPaid,
+        note: mergedNote,
+        isPaid: mergedIsPaid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (mergedDueDate) createPayload.dueDate = mergedDueDate;
+      if (hasTargetWallet) {
+        createPayload.walletId = cleanWalletId;
+        createPayload.transactionId = nextTxId;
+      }
+      batch.set(debtRef, createPayload);
+    }
 
     if (nextTx) {
-      if (oldLinkedTx) {
+      if (oldLinkedTx && oldTxSnap?.exists()) {
         batch.update(doc(db, 'users', uid, 'transactions', oldLinkedTx.id), {
           type: nextTx.type,
           amount: nextTx.amount,
@@ -1298,7 +1325,7 @@ export async function cloudUpdateDebt(
           updatedAt: serverTimestamp(),
         });
       }
-    } else if (oldLinkedTx) {
+    } else if (oldLinkedTx && oldTxSnap?.exists()) {
       batch.delete(doc(db, 'users', uid, 'transactions', oldLinkedTx.id));
     }
 
@@ -1484,11 +1511,48 @@ export async function cloudDeleteDebtPayment(
 
 export async function cloudToggleDebtPaid(uid: string, debt: DebtRecord): Promise<void> {
   const path = `users/${uid}/debts/${debt.id}`;
+  const debtRef = doc(db, 'users', uid, 'debts', debt.id);
   try {
-    await updateDoc(doc(db, 'users', uid, 'debts', debt.id), {
-      isPaid: !debt.isPaid,
-      updatedAt: serverTimestamp(),
-    });
+    const snap = await getDoc(debtRef);
+    if (!snap.exists()) {
+      const cleanAmount = Math.max(1, Math.round(Number(debt.amount) || 0));
+      const cleanPaid = Math.min(cleanAmount, Math.max(0, Math.round(Number(debt.paidAmount) || 0)));
+      const cleanDue = sanitizeOptionalIsoDate(debt.dueDate);
+      const cleanWalletId = debt.walletId ? clampString(debt.walletId, 128) : '';
+      const cleanTxId = debt.transactionId ? clampString(debt.transactionId, 128) : '';
+      const payload: Record<string, unknown> = {
+        ownerId: uid,
+        personName: clampString(debt.personName, 80, 'Pihak'),
+        kind: debt.kind === 'receivable' ? 'receivable' : 'debt',
+        amount: cleanAmount,
+        paidAmount: cleanPaid,
+        note: clampString(debt.note || '', 200),
+        isPaid: !debt.isPaid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (cleanDue) payload.dueDate = cleanDue;
+      if (cleanWalletId) payload.walletId = cleanWalletId;
+      if (cleanTxId) payload.transactionId = cleanTxId;
+      await setDoc(debtRef, payload);
+      return;
+    }
+
+    const existingData = snap.data();
+    const existingAmount = Math.max(1, Math.round(Number(existingData?.amount ?? debt.amount) || 0));
+    const existingPaid = Number(existingData?.paidAmount);
+    if (Number.isFinite(existingPaid) && existingPaid > existingAmount) {
+      await updateDoc(debtRef, {
+        paidAmount: existingAmount,
+        isPaid: !debt.isPaid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(debtRef, {
+        isPaid: !debt.isPaid,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

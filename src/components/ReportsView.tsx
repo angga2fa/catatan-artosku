@@ -5,22 +5,38 @@ import {
   BarChart3,
   Database,
   Download,
+  FileSpreadsheet,
   FileText,
   RotateCcw,
+  ShieldCheck,
+  Tag,
+  TrendingDown,
   TrendingUp,
   Upload,
+  Wallet as WalletIcon,
 } from 'lucide-react';
 import { Category, FinanceState, Transaction } from '../types/finance';
 import { AuthUser } from '../utils/auth';
+import { SubscriptionItem } from '../utils/plusFeatures';
 import {
   computeCategoryBreakdown,
+  computeCategoryComparison,
   computeMonthlySummary,
   computeMultiMonthTrend,
+  formatDateId,
   formatMonthLabel,
   formatRupiah,
+  shiftMonthKey,
 } from '../utils/finance';
+import {
+  computeEventTagSummaries,
+  computeFinancialHealthMetrics,
+  computeNetWorthSnapshot,
+  computeNetWorthTrend,
+} from '../utils/proFeatures';
+import { recordBackupCompleted } from '../utils/reminders';
 import { CategoryIcon } from './CategoryIcon';
-import { CashflowBarChart } from './Charts';
+import { CashflowBarChart, NetWorthTrendChart } from './Charts';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useToast } from './ToastProvider';
 
@@ -29,10 +45,13 @@ interface ReportsViewProps {
   state: FinanceState;
   transactions: Transaction[];
   categories: Category[];
+  rolloverCategoryIds?: string[];
+  subscriptions?: SubscriptionItem[];
   selectedMonth: string;
   hideBalances: boolean;
   onImportState: (nextState: FinanceState) => void;
   onResetAll: () => void;
+  onOpenCsvImport?: () => void;
 }
 
 interface BackupPayload extends FinanceState {
@@ -46,10 +65,13 @@ export function ReportsView({
   state,
   transactions,
   categories,
+  rolloverCategoryIds = [],
+  subscriptions = [],
   selectedMonth,
   hideBalances,
   onImportState,
   onResetAll,
+  onOpenCsvImport,
 }: ReportsViewProps) {
   const { showToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -63,6 +85,24 @@ export function ReportsView({
 
   const summary = computeMonthlySummary(transactions, selectedMonth);
   const trend = computeMultiMonthTrend(transactions, selectedMonth, 6);
+  const netWorthSnap = computeNetWorthSnapshot(state.wallets, state.debts);
+  const netWorthTrend = computeNetWorthTrend(
+    state.wallets,
+    transactions,
+    state.debts,
+    selectedMonth,
+    6
+  );
+  const healthMetrics = computeFinancialHealthMetrics({
+    wallets: state.wallets,
+    transactions,
+    budgets: state.budgets,
+    categories,
+    debts: state.debts,
+    selectedMonth,
+    rolloverCategoryIds,
+  });
+  const eventSummaries = computeEventTagSummaries(transactions, 'all');
   const expenseCategories = computeCategoryBreakdown(
     transactions,
     categories,
@@ -75,6 +115,14 @@ export function ReportsView({
     selectedMonth,
     'income'
   );
+  const expenseComparison = computeCategoryComparison(
+    transactions,
+    categories,
+    selectedMonth,
+    'expense'
+  );
+  const prevMonthShort = formatMonthLabel(shiftMonthKey(selectedMonth, -1), true);
+  const currMonthShort = formatMonthLabel(selectedMonth, true);
 
   const handleDownloadBackup = () => {
     const payload: BackupPayload = {
@@ -91,6 +139,7 @@ export function ReportsView({
     a.download = `anggafinance-backup-${selectedMonth}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    recordBackupCompleted(user.id);
     setFeedback('Cadangan data JSON berhasil diunduh.');
     showToast({ type: 'success', title: 'Cadangan JSON diunduh' });
   };
@@ -213,6 +262,107 @@ export function ReportsView({
         />
       </section>
 
+      {/* Net Worth & 6-Month Net Worth Trend */}
+      <section className="bg-white nb-card rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-lg bg-[#38BDF8] text-black border-2 border-black flex items-center justify-center shrink-0">
+              <WalletIcon className="w-4 h-4" />
+            </span>
+            <div>
+              <h2 className="text-base font-display font-extrabold text-black">
+                Kekayaan Bersih &amp; Tren 6 Bulan
+              </h2>
+              <p className="text-xs font-medium text-neutral-600">
+                Total aset seluruh dompet + piutang aktif − utang aktif
+              </p>
+            </div>
+          </div>
+          <div
+            className={`text-lg sm:text-xl font-extrabold font-mono tabular-nums ${
+              netWorthSnap.netWorth < 0 ? 'text-rose-600' : 'text-black'
+            }`}
+          >
+            {formatRupiah(netWorthSnap.netWorth, hideBalances)}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-3 border-t border-b border-neutral-200 py-3 text-xs">
+          <div>
+            <div className="font-semibold text-neutral-600">Total aset dompet</div>
+            <div className="font-extrabold font-mono tabular-nums text-black mt-0.5">
+              {formatRupiah(netWorthSnap.totalWalletAssets, hideBalances)}
+            </div>
+          </div>
+          <div>
+            <div className="font-semibold text-neutral-600">Piutang aktif</div>
+            <div className="font-extrabold font-mono tabular-nums text-sky-700 mt-0.5">
+              +{formatRupiah(netWorthSnap.totalReceivables, hideBalances)}
+            </div>
+          </div>
+          <div>
+            <div className="font-semibold text-neutral-600">Utang aktif</div>
+            <div className="font-extrabold font-mono tabular-nums text-rose-600 mt-0.5">
+              -{formatRupiah(netWorthSnap.totalDebts, hideBalances)}
+            </div>
+          </div>
+        </div>
+
+        <NetWorthTrendChart data={netWorthTrend} hideBalances={hideBalances} />
+      </section>
+
+      {/* Financial Health Indicators (4 concrete unit-backed metrics) */}
+      <section className="bg-white nb-card rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-lg bg-[#C4B5FD] text-black border-2 border-black flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-4 h-4" />
+          </span>
+          <div>
+            <h2 className="text-base font-display font-extrabold text-black">
+              Kesehatan Keuangan ({currMonthShort})
+            </h2>
+            <p className="text-xs font-medium text-neutral-600">
+              Empat indikator terukur dari arus kas, dana darurat, utang, dan kepatuhan anggaran
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 items-stretch">
+          {healthMetrics.map((metric) => {
+            const statusColor =
+              metric.level === 'healthy'
+                ? 'text-emerald-700'
+                : metric.level === 'warning'
+                ? 'text-amber-700'
+                : 'text-rose-600';
+            return (
+              <div
+                key={metric.id}
+                className="rounded-xl border-2 border-black bg-neutral-50 p-4 flex flex-col justify-between gap-2"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-extrabold text-black">{metric.title}</span>
+                    <span className={`font-extrabold shrink-0 ${statusColor}`}>
+                      {metric.statusText}
+                    </span>
+                  </div>
+                  <div className="text-lg font-extrabold font-mono tabular-nums text-black pt-0.5">
+                    {metric.valueLabel}
+                  </div>
+                  <div className="text-[11px] font-bold text-neutral-600">
+                    {metric.targetLabel}
+                  </div>
+                </div>
+                <p className="text-[11px] font-medium text-neutral-600 leading-relaxed pt-1 border-t border-neutral-200">
+                  {metric.detail}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Breakdown Tables */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 lg:gap-6 items-stretch">
         <section className="bg-white nb-card rounded-2xl p-5 sm:p-6 flex flex-col">
@@ -286,6 +436,137 @@ export function ReportsView({
         </section>
       </div>
 
+      {/* Month-over-Month Category Comparison */}
+      <section className="bg-white nb-card rounded-2xl p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div className="flex items-center gap-2.5">
+            <span className="w-8 h-8 rounded-lg bg-[#FDE047] text-black border-2 border-black flex items-center justify-center shrink-0">
+              <TrendingDown className="w-4 h-4" />
+            </span>
+            <div>
+              <h2 className="text-base font-display font-extrabold text-black">
+                Perbandingan Pengeluaran ({currMonthShort} vs {prevMonthShort})
+              </h2>
+              <p className="text-xs font-medium text-neutral-600">
+                Kategori dengan perubahan pengeluaran terbesar dibanding bulan lalu
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {expenseComparison.length === 0 ? (
+          <p className="text-sm font-semibold text-neutral-600 py-5 text-center">
+            Belum ada data pengeluaran pada periode ini maupun bulan sebelumnya.
+          </p>
+        ) : (
+          <div className="divide-y-2 divide-neutral-200 border-t-2 border-black">
+            {expenseComparison.slice(0, 8).map((item) => {
+              const isIncrease = item.diffAmount > 0;
+              const isDecrease = item.diffAmount < 0;
+              return (
+                <div
+                  key={item.categoryId}
+                  className="py-3 px-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-[#FEF9C3]/50 rounded-lg transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-7 h-7 rounded-lg border-2 border-black flex items-center justify-center text-white shrink-0"
+                      style={{ backgroundColor: item.color }}
+                    >
+                      <CategoryIcon icon={item.icon} className="w-3.5 h-3.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold text-black truncate">{item.name}</div>
+                      <div className="text-[11px] font-semibold text-neutral-600 font-mono tabular-nums">
+                        {prevMonthShort}: {formatRupiah(item.previousTotal, hideBalances)} → {currMonthShort}:{' '}
+                        {formatRupiah(item.currentTotal, hideBalances)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 self-end sm:self-center font-mono tabular-nums shrink-0">
+                    <span
+                      className={`text-xs sm:text-sm font-extrabold ${
+                        isIncrease
+                          ? 'text-rose-600'
+                          : isDecrease
+                          ? 'text-emerald-700'
+                          : 'text-neutral-600'
+                      }`}
+                    >
+                      {isIncrease ? '+' : ''}
+                      {formatRupiah(item.diffAmount, hideBalances)}
+                    </span>
+                    {item.diffPercent !== null && (
+                      <span
+                        className={`text-xs font-extrabold ${
+                          isIncrease
+                            ? 'text-rose-600'
+                            : isDecrease
+                            ? 'text-emerald-700'
+                            : 'text-neutral-600'
+                        }`}
+                      >
+                        ({item.diffPercent > 0 ? `+${item.diffPercent}` : item.diffPercent}%)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Event / Trip Tag Expense Tracker */}
+      <section className="bg-white nb-card rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-lg bg-[#FDE047] text-black border-2 border-black flex items-center justify-center shrink-0">
+            <Tag className="w-4 h-4" />
+          </span>
+          <div>
+            <h2 className="text-base font-display font-extrabold text-black">
+              Pelacak Biaya Acara / Tag (#Event)
+            </h2>
+            <p className="text-xs font-medium text-neutral-600">
+              Rekap total pemasukan dan pengeluaran berdasarkan label #Acara pada catatan transaksi
+            </p>
+          </div>
+        </div>
+
+        {eventSummaries.length === 0 ? (
+          <p className="text-sm font-semibold text-neutral-600 py-4 text-center">
+            Belum ada label acara. Tambahkan tag seperti #Liburan atau #Lebaran saat mencatat transaksi untuk melacak total biayanya di sini.
+          </p>
+        ) : (
+          <div className="divide-y-2 divide-neutral-200 border-t-2 border-b-2 border-black">
+            {eventSummaries.map((ev) => (
+              <div
+                key={ev.tag}
+                className="py-3 px-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-[#FEF9C3]/50 transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-black">{ev.tag}</div>
+                  <div className="text-xs font-semibold text-neutral-600 mt-0.5 tabular-nums">
+                    {ev.txCount} transaksi · {formatDateId(ev.firstDate)}
+                    {ev.lastDate !== ev.firstDate ? ` – ${formatDateId(ev.lastDate)}` : ''}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 sm:gap-4 font-mono tabular-nums text-xs sm:text-sm shrink-0">
+                  {ev.incomeTotal > 0 && (
+                    <span className="font-extrabold text-emerald-700">
+                      +{formatRupiah(ev.incomeTotal, hideBalances)}
+                    </span>
+                  )}
+                  <span className="font-extrabold text-rose-600">
+                    -{formatRupiah(ev.expenseTotal, hideBalances)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Backup & Reset */}
       <section className="bg-white nb-card rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex items-start gap-3">
@@ -327,6 +608,16 @@ export function ReportsView({
             <Upload className="w-4 h-4 shrink-0" />
             <span>Pulihkan dari JSON</span>
           </button>
+          {onOpenCsvImport && (
+            <button
+              type="button"
+              onClick={onOpenCsvImport}
+              className="btn-press h-11 inline-flex items-center justify-center gap-2 px-4 rounded-xl border-2 border-black bg-[#38BDF8] hover:bg-sky-300 text-black nb-shadow-xs text-xs sm:text-sm font-extrabold"
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>Impor Transaksi CSV</span>
+            </button>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -396,21 +687,28 @@ export function ReportsView({
       <ConfirmDialog
         isOpen={confirmPdf}
         variant="primary"
-        title="Unduh Backup PDF Lengkap?"
-        description={`Laporan PDF untuk periode ${formatMonthLabel(
+        title="Unduh Backup PDF Terpadu?"
+        description={`Laporan PDF ringkas & lengkap untuk periode ${formatMonthLabel(
           selectedMonth
-        )} akan dibuat lengkap dengan seluruh statistik, grafik arus kas, rincian dompet, kategori, anggaran, target tabungan, tagihan, utang/piutang, dan riwayat transaksi.${
+        )} akan dibuat mencakup kekayaan bersih, kesehatan keuangan, grafik 6 bulan & harian, komposisi dompet, audit langganan, perbandingan kategori, tag #Event, target, utang/piutang, dan riwayat transaksi.${
           hideBalances ? ' Nominal saldo ditampilkan penuh di dalam dokumen PDF cadangan.' : ''
         }`}
         confirmLabel="Ya, Unduh PDF"
         onCancel={() => setConfirmPdf(false)}
         onConfirm={() => {
           setConfirmPdf(false);
-          setFeedback('Menyiapkan dokumen PDF lengkap...');
+          setFeedback('Menyiapkan dokumen PDF terpadu...');
           void import('../utils/pdfReport')
             .then(({ exportFullStatisticsPdf }) => {
-              const filename = exportFullStatisticsPdf({ state, user, selectedMonth });
-              setFeedback(`Backup PDF lengkap berhasil diunduh (${filename}).`);
+              const filename = exportFullStatisticsPdf({
+                state,
+                user,
+                selectedMonth,
+                subscriptions,
+                rolloverCategoryIds,
+              });
+              recordBackupCompleted(user.id);
+              setFeedback(`Backup PDF berhasil diunduh (${filename}).`);
               showToast({ type: 'success', title: 'Backup PDF berhasil diunduh', description: filename });
             })
             .catch(() => {

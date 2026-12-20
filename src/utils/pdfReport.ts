@@ -5,19 +5,27 @@ import { AuthUser } from './auth';
 import {
   computeBudgetStatuses,
   computeCategoryBreakdown,
+  computeCategoryComparison,
   computeDailyCashflow,
   computeMonthlySummary,
   computeMultiMonthTrend,
   computeTotalBalance,
   formatCompactRupiah,
   formatDateId,
-  formatDateTimeLabel,
   formatMonthLabel,
   formatRupiah,
   getDebtPaymentSummary,
   getMonthKey,
   resolveDisplayTime,
+  shiftMonthKey,
 } from './finance';
+import { computeSubscriptionAudit, SubscriptionItem } from './plusFeatures';
+import {
+  computeBudgetStatusesWithRollover,
+  computeEventTagSummaries,
+  computeFinancialHealthMetrics,
+  computeNetWorthSnapshot,
+} from './proFeatures';
 
 export interface ComprehensiveReportStats {
   monthSummary: ReturnType<typeof computeMonthlySummary>;
@@ -151,28 +159,35 @@ function getLastTableY(doc: jsPDF, fallback: number): number {
 
 function ensureSpace(doc: jsPDF, currentY: number, neededHeight: number): number {
   const pageHeight = doc.internal.pageSize.getHeight();
-  if (currentY + neededHeight > pageHeight - 16) {
+  if (currentY + neededHeight > pageHeight - 13) {
     doc.addPage();
-    return 18;
+    return 12;
   }
   return currentY;
 }
 
-function drawSectionHeading(doc: jsPDF, title: string, subtitle: string, y: number): number {
-  const nextY = ensureSpace(doc, y, 22);
+function drawCompactHeading(
+  doc: jsPDF,
+  title: string,
+  marginX: number,
+  y: number,
+  rightHint?: string
+): number {
+  const nextY = ensureSpace(doc, y, 14);
+  const pageWidth = doc.internal.pageSize.getWidth();
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
+  doc.setFontSize(9.2);
   doc.setTextColor(15, 23, 42);
-  doc.text(title, 14, nextY);
-
-  if (subtitle) {
+  doc.text(title, marginX, nextY);
+  if (rightHint) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
+    doc.setFontSize(7.2);
     doc.setTextColor(100, 116, 139);
-    doc.text(subtitle, 14, nextY + 4.2);
-    return nextY + 7.5;
+    doc.text(rightHint, pageWidth - marginX, nextY, { align: 'right' });
   }
-  return nextY + 5;
+  doc.setDrawColor(203, 213, 225);
+  doc.line(marginX, nextY + 1.2, pageWidth - marginX, nextY + 1.2);
+  return nextY + 3.4;
 }
 
 function drawDualBarChart(
@@ -184,32 +199,30 @@ function drawDualBarChart(
   width: number,
   height: number
 ): void {
-  // Card border
-  doc.setDrawColor(226, 232, 240);
+  doc.setDrawColor(203, 213, 225);
   doc.setFillColor(255, 255, 255);
-  doc.roundedRect(x, y, width, height, 2, 2, 'FD');
+  doc.roundedRect(x, y, width, height, 1.5, 1.5, 'FD');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
+  doc.setFontSize(8);
   doc.setTextColor(15, 23, 42);
-  doc.text(title, x + 4, y + 6);
+  doc.text(title, x + 3, y + 4.8);
 
-  // Legend
   doc.setFillColor(5, 150, 105);
-  doc.rect(x + width - 46, y + 3.5, 2.5, 2.5, 'F');
+  doc.rect(x + width - 38, y + 2.8, 2.2, 2.2, 'F');
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7);
+  doc.setFontSize(6.5);
   doc.setTextColor(71, 85, 105);
-  doc.text('Masuk', x + width - 42, y + 5.7);
+  doc.text('Masuk', x + width - 34.8, y + 4.8);
 
   doc.setFillColor(225, 29, 72);
-  doc.rect(x + width - 25, y + 3.5, 2.5, 2.5, 'F');
-  doc.text('Keluar', x + width - 21, y + 5.7);
+  doc.rect(x + width - 20, y + 2.8, 2.2, 2.2, 'F');
+  doc.text('Keluar', x + width - 16.8, y + 4.8);
 
-  const chartLeft = x + 16;
-  const chartRight = x + width - 4;
-  const chartTop = y + 12;
-  const chartBottom = y + height - 9;
+  const chartLeft = x + 13.5;
+  const chartRight = x + width - 3;
+  const chartTop = y + 9.5;
+  const chartBottom = y + height - 7;
   const chartW = chartRight - chartLeft;
   const chartH = chartBottom - chartTop;
 
@@ -219,74 +232,120 @@ function drawDualBarChart(
   }
   if (maxVal <= 0) maxVal = 100000;
 
-  // Grid lines
   doc.setDrawColor(241, 245, 249);
-  doc.setFontSize(6.5);
+  doc.setFontSize(5.8);
   doc.setTextColor(148, 163, 184);
   for (let i = 0; i <= 2; i++) {
     const gy = chartBottom - (chartH * i) / 2;
     doc.line(chartLeft, gy, chartRight, gy);
     const val = Math.round((maxVal * i) / 2);
-    doc.text(formatCompactRupiah(val), x + 2.5, gy + 1.5);
+    doc.text(formatCompactRupiah(val), x + 2, gy + 1.2);
   }
 
   const count = Math.max(1, points.length);
   const slotW = chartW / count;
-  const barW = Math.min(5, slotW * 0.28);
+  const barW = Math.min(4.2, slotW * 0.28);
 
   points.forEach((p, idx) => {
     const cx = chartLeft + idx * slotW + slotW / 2;
-    const incH = p.income > 0 ? Math.max(1, (p.income / maxVal) * chartH) : 0;
-    const expH = p.expense > 0 ? Math.max(1, (p.expense / maxVal) * chartH) : 0;
+    const incH = p.income > 0 ? Math.max(0.8, (p.income / maxVal) * chartH) : 0;
+    const expH = p.expense > 0 ? Math.max(0.8, (p.expense / maxVal) * chartH) : 0;
 
     if (incH > 0) {
       doc.setFillColor(5, 150, 105);
-      doc.rect(cx - barW - 0.6, chartBottom - incH, barW, incH, 'F');
+      doc.rect(cx - barW - 0.5, chartBottom - incH, barW, incH, 'F');
     }
     if (expH > 0) {
       doc.setFillColor(225, 29, 72);
-      doc.rect(cx + 0.6, chartBottom - expH, barW, expH, 'F');
+      doc.rect(cx + 0.5, chartBottom - expH, barW, expH, 'F');
     }
 
-    doc.setFontSize(6.5);
+    doc.setFontSize(5.8);
     doc.setTextColor(100, 116, 139);
-    doc.text(p.label, cx, chartBottom + 4.5, { align: 'center' });
+    doc.text(p.label, cx, chartBottom + 3.8, { align: 'center' });
   });
+}
+
+function formatShortTxDateTime(dateStr: string, timeStr?: string, createdAt?: string): string {
+  const parts = dateStr.split('-');
+  const shortDate = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0].slice(2)}` : dateStr;
+  const t = resolveDisplayTime(timeStr, createdAt);
+  return t ? `${shortDate} ${t}` : shortDate;
 }
 
 export function exportFullStatisticsPdf(params: {
   state: FinanceState;
   user: Pick<AuthUser, 'name' | 'identifier'>;
   selectedMonth: string;
+  subscriptions?: SubscriptionItem[];
+  rolloverCategoryIds?: string[];
 }): string {
-  const { state, user, selectedMonth } = params;
+  const {
+    state,
+    user,
+    selectedMonth,
+    subscriptions = [],
+    rolloverCategoryIds = [],
+  } = params;
   const stats = computeComprehensiveReportStats(state, selectedMonth);
+  const netWorthSnap = computeNetWorthSnapshot(state.wallets, state.debts);
+  const healthMetrics = computeFinancialHealthMetrics({
+    wallets: state.wallets,
+    transactions: state.transactions,
+    budgets: state.budgets,
+    categories: state.categories,
+    debts: state.debts,
+    selectedMonth,
+    rolloverCategoryIds,
+  });
+  const rolloverBudgets = computeBudgetStatusesWithRollover(
+    state.budgets,
+    state.transactions,
+    state.categories,
+    selectedMonth,
+    rolloverCategoryIds
+  );
+  const expenseComparison = computeCategoryComparison(
+    state.transactions,
+    state.categories,
+    selectedMonth,
+    'expense'
+  );
+  const momMap = new Map(expenseComparison.map((c) => [c.categoryId, c]));
+  const eventSummaries = computeEventTagSummaries(state.transactions, 'all');
+  const subAudit = computeSubscriptionAudit(subscriptions);
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
-  const marginX = 14;
-  const contentWidth = pageWidth - marginX * 2;
+  const marginX = 10;
+  const contentWidth = pageWidth - marginX * 2; // 190mm
 
   const walletMap = new Map(state.wallets.map((w) => [w.id, w.name]));
   const categoryMap = new Map(state.categories.map((c) => [c.id, c.name]));
+  const prevMonthShort = formatMonthLabel(shiftMonthKey(selectedMonth, -1), true);
 
-  // Header Banner
-  doc.setFillColor(4, 120, 87);
-  doc.rect(0, 0, pageWidth, 32, 'F');
+  // Compact Header Banner (21mm)
+  doc.setFillColor(15, 23, 42);
+  doc.rect(0, 0, pageWidth, 21, 'F');
 
-  doc.setFillColor(255, 255, 255);
-  doc.roundedRect(marginX, 7, 10, 10, 2, 2, 'F');
+  doc.setFillColor(52, 211, 153);
+  doc.roundedRect(marginX, 4.5, 8.5, 8.5, 1.5, 1.5, 'F');
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.setTextColor(4, 120, 87);
-  doc.text('C', marginX + 5, 13.8, { align: 'center' });
+  doc.setFontSize(11);
+  doc.setTextColor(15, 23, 42);
+  doc.text('C', marginX + 4.25, 10.3, { align: 'center' });
 
   doc.setTextColor(255, 255, 255);
-  doc.setFontSize(15);
-  doc.text('Catatan', marginX + 13, 12);
+  doc.setFontSize(12);
+  doc.text('Catatan · Laporan & Backup Terpadu', marginX + 11, 9);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text('Backup Data & Laporan Statistik Keuangan Lengkap', marginX + 13, 17);
+  doc.setFontSize(7.5);
+  doc.setTextColor(203, 213, 225);
+  doc.text(
+    `Akun: ${user.name} (${user.identifier})  ·  Saldo Dompet: ${formatRupiah(stats.totalBalance)}  ·  Kekayaan Bersih: ${formatRupiah(netWorthSnap.netWorth)}`,
+    marginX + 11,
+    14.5
+  );
 
   const printedAt = new Intl.DateTimeFormat('id-ID', {
     day: '2-digit',
@@ -297,363 +356,403 @@ export function exportFullStatisticsPdf(params: {
   }).format(new Date());
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.text(`Periode: ${formatMonthLabel(selectedMonth)}`, pageWidth - marginX, 11.5, {
-    align: 'right',
-  });
+  doc.setFontSize(8.5);
+  doc.setTextColor(253, 224, 71);
+  doc.text(formatMonthLabel(selectedMonth), pageWidth - marginX, 9, { align: 'right' });
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.text(`Akun: ${user.name} (${user.identifier})`, pageWidth - marginX, 16.5, {
-    align: 'right',
-  });
-  doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 21.5, {
-    align: 'right',
-  });
-  doc.text(`Total Aset Dompet: ${formatRupiah(stats.totalBalance)}`, marginX, 26.5);
+  doc.setFontSize(7);
+  doc.setTextColor(203, 213, 225);
+  doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 14.5, { align: 'right' });
 
-  let y = 39;
+  let y = 26;
 
-  // Section 1: KPI Cards (4 cards)
-  y = drawSectionHeading(
-    doc,
-    `1. Ringkasan Statistik Bulan ${formatMonthLabel(selectedMonth)}`,
-    'Kinerja arus kas, rasio tabungan, dan metrik utama periode berjalan',
-    y
-  );
-
-  const cardGap = 3;
-  const cardW = (contentWidth - cardGap * 3) / 4;
-  const kpiCards = [
+  // Section 1: 5-Card Compact KPI Strip
+  const kpiGap = 2.2;
+  const kpiW = (contentWidth - kpiGap * 4) / 5;
+  const kpis = [
     {
-      label: 'Total Pemasukan',
+      label: 'Pemasukan',
       value: formatRupiah(stats.monthSummary.income),
       color: [5, 150, 105] as [number, number, number],
     },
     {
-      label: 'Total Pengeluaran',
+      label: 'Pengeluaran',
       value: formatRupiah(stats.monthSummary.expense),
       color: [225, 29, 72] as [number, number, number],
     },
     {
       label: 'Arus Kas Bersih',
       value: `${stats.monthSummary.net >= 0 ? '+' : ''}${formatRupiah(stats.monthSummary.net)}`,
-      color: [15, 23, 42] as [number, number, number],
+      color: stats.monthSummary.net >= 0 ? ([5, 150, 105] as [number, number, number]) : ([225, 29, 72] as [number, number, number]),
     },
     {
       label: 'Rasio Tabungan',
       value: `${stats.monthSummary.savingsRate}%`,
-      color: [4, 120, 87] as [number, number, number],
+      color: [15, 23, 42] as [number, number, number],
+    },
+    {
+      label: 'Kekayaan Bersih',
+      value: formatRupiah(netWorthSnap.netWorth),
+      color: netWorthSnap.netWorth >= 0 ? ([2, 132, 199] as [number, number, number]) : ([225, 29, 72] as [number, number, number]),
     },
   ];
 
-  kpiCards.forEach((card, i) => {
-    const cx = marginX + i * (cardW + cardGap);
+  kpis.forEach((k, idx) => {
+    const cx = marginX + idx * (kpiW + kpiGap);
     doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(cx, y, cardW, 17, 2, 2, 'FD');
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(cx, y, kpiW, 13, 1.4, 1.4, 'FD');
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
+    doc.setFontSize(6.6);
     doc.setTextColor(100, 116, 139);
-    doc.text(card.label, cx + 3, y + 5.5);
+    doc.text(k.label, cx + 2.2, y + 4.3);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
-    doc.setTextColor(...card.color);
-    doc.text(card.value, cx + 3, y + 12.5, { maxWidth: cardW - 6 });
+    doc.setFontSize(8.2);
+    doc.setTextColor(...k.color);
+    doc.text(k.value, cx + 2.2, y + 9.8, { maxWidth: kpiW - 4 });
   });
 
-  y += 21;
+  y += 17;
 
-  // Detailed Monthly & All-Time Statistics Comparison Table
+  // Section 2: Side-by-Side Executive Metrics & Financial Health
+  y = drawCompactHeading(
+    doc,
+    '1. Ringkasan Kinerja & Kesehatan Keuangan',
+    marginX,
+    y,
+    `All-Time: ${stats.allTimeTxCount} tx · ${state.wallets.length} dompet`
+  );
+
+  const halfW = (contentWidth - 3) / 2;
+  const startGridY = y;
+
   autoTable(doc, {
-    startY: y,
-    margin: { left: marginX, right: marginX },
+    startY: startGridY,
+    margin: { left: marginX, right: marginX + halfW + 3 },
     theme: 'grid',
-    headStyles: { fillColor: [15, 23, 42], textColor: 255, fontSize: 8, fontStyle: 'bold' },
-    styles: { fontSize: 8, cellPadding: 2.3, textColor: [30, 41, 59] },
-    head: [['Statistik Periode Bulan Ini', 'Nilai', 'Statistik Keseluruhan (All-Time)', 'Nilai']],
+    headStyles: { fillColor: [15, 23, 42], textColor: 255, fontSize: 7, cellPadding: 1.5 },
+    styles: { fontSize: 6.8, cellPadding: 1.4, textColor: [30, 41, 59] },
+    head: [['Metrik Periode & Akumulasi', 'Nilai']],
     body: [
       [
-        'Jumlah Transaksi Bulan Ini',
-        `${stats.txCountMonth} (${stats.incomeCountMonth} masuk, ${stats.expenseCountMonth} keluar, ${stats.transferCountMonth} transfer)`,
-        'Total Pemasukan Sepanjang Waktu',
-        formatRupiah(stats.allTimeIncome),
+        'Transaksi Bulan Ini',
+        `${stats.txCountMonth} (${stats.incomeCountMonth}M / ${stats.expenseCountMonth}K / ${stats.transferCountMonth}T)`,
       ],
+      ['Rata-rata Keluar / Hari', formatRupiah(stats.avgDailyExpense)],
       [
-        'Rata-rata Pengeluaran / Hari',
-        formatRupiah(stats.avgDailyExpense),
-        'Total Pengeluaran Sepanjang Waktu',
-        formatRupiah(stats.allTimeExpense),
-      ],
-      [
-        'Pemasukan Terbesar Bulan Ini',
-        stats.largestIncomeTx
-          ? `${formatRupiah(stats.largestIncomeTx.amount)} (${stats.largestIncomeTx.note || categoryMap.get(stats.largestIncomeTx.categoryId) || '-'})`
-          : '-',
-        'Akumulasi Arus Kas Bersih',
-        `${stats.allTimeNet >= 0 ? '+' : ''}${formatRupiah(stats.allTimeNet)}`,
-      ],
-      [
-        'Pengeluaran Terbesar Bulan Ini',
+        'Keluar Terbesar',
         stats.largestExpenseTx
-          ? `${formatRupiah(stats.largestExpenseTx.amount)} (${stats.largestExpenseTx.note || categoryMap.get(stats.largestExpenseTx.categoryId) || '-'})`
+          ? `${formatCompactRupiah(stats.largestExpenseTx.amount)} (${(
+              stats.largestExpenseTx.note ||
+              categoryMap.get(stats.largestExpenseTx.categoryId) ||
+              '-'
+            ).slice(0, 22)})`
           : '-',
-        'Total Transaksi / Dompet / Kategori',
-        `${stats.allTimeTxCount} tx · ${state.wallets.length} dompet · ${stats.expenseCategoryCount + stats.incomeCategoryCount} kategori`,
       ],
-      [
-        'Total Transfer Antar Dompet',
-        formatRupiah(stats.transferTotalMonth),
-        'Tagihan Belum Dibayar Bulan Ini',
-        `${stats.unpaidBillsMonthCount} tagihan (${formatRupiah(stats.unpaidBillsMonthAmount)})`,
-      ],
-      [
-        'Progres Target Tabungan',
-        `${stats.goalOverallPct}% (${formatRupiah(stats.totalGoalCurrent)})`,
-        'Sisa Utang / Piutang Aktif',
-        `Utang: ${formatRupiah(stats.activeDebtAmount)} | Piutang: ${formatRupiah(stats.activeReceivableAmount)}`,
-      ],
+      ['Akumulasi All-Time', `+${formatCompactRupiah(stats.allTimeIncome)} / -${formatCompactRupiah(stats.allTimeExpense)}`],
+      ['Target / Piutang / Utang', `${stats.goalOverallPct}% · +${formatCompactRupiah(stats.activeReceivableAmount)} / -${formatCompactRupiah(stats.activeDebtAmount)}`],
     ],
   });
+  const leftY1 = getLastTableY(doc, startGridY + 28);
 
-  y = getLastTableY(doc, y + 40) + 7;
+  autoTable(doc, {
+    startY: startGridY,
+    margin: { left: marginX + halfW + 3, right: marginX },
+    theme: 'grid',
+    headStyles: { fillColor: [4, 120, 87], textColor: 255, fontSize: 7, cellPadding: 1.5 },
+    styles: { fontSize: 6.8, cellPadding: 1.4, textColor: [30, 41, 59] },
+    head: [['Kesehatan Keuangan', 'Nilai', 'Status']],
+    body: healthMetrics.map((m) => [m.title, `${m.valueLabel} (${m.targetLabel})`, m.statusText]),
+  });
+  const rightY1 = getLastTableY(doc, startGridY + 28);
 
-  // Section 2: Vector Charts
-  y = drawSectionHeading(
-    doc,
-    '2. Grafik Statistik Arus Kas',
-    'Visualisasi perbandingan pemasukan & pengeluaran 6 bulan terakhir dan periode tanggal bulan ini',
-    y
-  );
-  y = ensureSpace(doc, y, 52);
+  y = Math.max(leftY1, rightY1) + 4.5;
 
-  const halfChartW = (contentWidth - 4) / 2;
+  // Section 3: Side-by-Side Vector Cashflow Charts
+  y = ensureSpace(doc, y, 42);
   drawDualBarChart(
     doc,
-    'Tren 6 Bulan Terakhir',
+    'Tren Arus Kas 6 Bulan',
     stats.trend6Months.map((t) => ({ label: t.label, income: t.income, expense: t.expense })),
     marginX,
     y,
-    halfChartW,
-    46
+    halfW,
+    37
   );
   drawDualBarChart(
     doc,
-    `Arus Kas ${formatMonthLabel(selectedMonth)}`,
+    `Arus Kas Harian (${formatMonthLabel(selectedMonth, true)})`,
     stats.dailyCashflow.map((d) => ({ label: d.label, income: d.income, expense: d.expense })),
-    marginX + halfChartW + 4,
+    marginX + halfW + 3,
     y,
-    halfChartW,
-    46
+    halfW,
+    37
   );
-  y += 52;
+  y += 41;
 
-  // Section 3: Wallets
-  y = drawSectionHeading(
+  // Section 4: Side-by-Side Dompet & Langganan / Tagihan
+  y = drawCompactHeading(
     doc,
-    `3. Daftar Dompet & Rekening (${state.wallets.length})`,
-    'Posisi saldo dan persentase kontribusi masing-masing akun',
-    y
+    '2. Komposisi Dompet, Langganan & Tagihan Rutin',
+    marginX,
+    y,
+    `Total Dompet: ${formatRupiah(stats.totalBalance)}`
   );
-  if (state.wallets.length === 0) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Belum ada dompet atau rekening yang tercatat.', marginX, y + 3);
-    y += 10;
-  } else {
-    autoTable(doc, {
-      startY: y,
-      margin: { left: marginX, right: marginX },
-      theme: 'striped',
-      headStyles: { fillColor: [4, 120, 87], textColor: 255, fontSize: 8 },
-      styles: { fontSize: 8, cellPadding: 2.3 },
-      head: [['Nama Dompet', 'Jenis', 'No. Rekening / ID', 'Porsi', 'Saldo Saat Ini']],
-      body: state.wallets.map((w) => {
-        const typeLabel =
-          w.type === 'bank'
-            ? 'Rekening Bank'
-            : w.type === 'ewallet'
-            ? 'Dompet Digital'
-            : w.type === 'savings'
-            ? 'Tabungan'
-            : 'Tunai';
-        const share =
-          stats.totalBalance > 0 ? `${Math.round((w.balance / stats.totalBalance) * 100)}%` : '0%';
-        return [w.name, typeLabel, w.accountNumber || '-', share, formatRupiah(w.balance)];
-      }),
-      foot: [['Total Keseluruhan', '', '', '100%', formatRupiah(stats.totalBalance)]],
-      footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 8 },
+  const startGridY2 = y;
+
+  autoTable(doc, {
+    startY: startGridY2,
+    margin: { left: marginX, right: marginX + halfW + 3 },
+    theme: 'striped',
+    headStyles: { fillColor: [4, 120, 87], textColor: 255, fontSize: 6.8, cellPadding: 1.4 },
+    styles: { fontSize: 6.8, cellPadding: 1.3 },
+    head: [['Dompet / Akun', 'Tipe', 'Porsi', 'Saldo']],
+    body:
+      state.wallets.length > 0
+        ? state.wallets.map((w) => {
+            const typeLabel =
+              w.type === 'bank'
+                ? 'Bank'
+                : w.type === 'ewallet'
+                ? 'E-Wallet'
+                : w.type === 'savings'
+                ? 'Tabungan'
+                : 'Tunai';
+            const share =
+              stats.totalBalance > 0 ? `${Math.round((w.balance / stats.totalBalance) * 100)}%` : '0%';
+            return [w.name, typeLabel, share, formatRupiah(w.balance)];
+          })
+        : [['Belum ada dompet', '-', '-', 'Rp 0']],
+  });
+  const leftY2 = getLastTableY(doc, startGridY2 + 22);
+
+  const recurringRows: string[][] = [];
+  if (subscriptions.length > 0) {
+    recurringRows.push([
+      `Audit Langganan (${subAudit.activeCount} aktif)`,
+      `${formatRupiah(subAudit.monthlyEquivalent)}/bln`,
+      `${formatRupiah(subAudit.annualTotal)}/thn`,
+    ]);
+    subscriptions.slice(0, 4).forEach((s) => {
+      recurringRows.push([
+        `· ${s.name}`,
+        `${formatRupiah(s.amount)}/${s.billingCycle === 'monthly' ? 'bln' : 'thn'}`,
+        s.active ? formatDateId(s.nextRenewalDate) : 'Dijeda',
+      ]);
     });
-    y = getLastTableY(doc, y + 25) + 7;
   }
+  state.bills.slice(0, 5).forEach((b) => {
+    recurringRows.push([
+      `Tagihan: ${b.name}`,
+      formatRupiah(b.amount),
+      b.lastPaidMonth === selectedMonth ? `Lunas (Tgl ${b.dueDay})` : `Belum (Tgl ${b.dueDay})`,
+    ]);
+  });
 
-  // Section 4: Category Breakdown (Expense & Income)
-  y = drawSectionHeading(
+  autoTable(doc, {
+    startY: startGridY2,
+    margin: { left: marginX + halfW + 3, right: marginX },
+    theme: 'striped',
+    headStyles: { fillColor: [2, 132, 199], textColor: 255, fontSize: 6.8, cellPadding: 1.4 },
+    styles: { fontSize: 6.8, cellPadding: 1.3 },
+    head: [['Langganan & Tagihan Rutin', 'Biaya', 'Status / Jadwal']],
+    body:
+      recurringRows.length > 0
+        ? recurringRows
+        : [['Belum ada langganan maupun tagihan rutin', '-', '-']],
+  });
+  const rightY2 = getLastTableY(doc, startGridY2 + 22);
+
+  y = Math.max(leftY2, rightY2) + 5;
+
+  // Section 5: Pengeluaran per Kategori + Delta vs Bulan Lalu (MoM) & Pemasukan/Anggaran
+  y = drawCompactHeading(
     doc,
-    `4. Statistik Kategori (${formatMonthLabel(selectedMonth)})`,
-    'Distribusi pengeluaran dan sumber pemasukan per kategori',
+    `3. Rincian Kategori & Perbandingan vs ${prevMonthShort}`,
+    marginX,
     y
   );
+
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
     theme: 'striped',
-    headStyles: { fillColor: [190, 18, 60], textColor: 255, fontSize: 8 },
-    styles: { fontSize: 8, cellPadding: 2.2 },
-    head: [['Kategori Pengeluaran', 'Frekuensi', 'Porsi', 'Total Nominal']],
+    headStyles: { fillColor: [190, 18, 60], textColor: 255, fontSize: 7, cellPadding: 1.5 },
+    styles: { fontSize: 6.9, cellPadding: 1.35 },
+    head: [['Kategori Pengeluaran', 'Tx', 'Porsi', 'Total Bulan Ini', `Selisih vs ${prevMonthShort}`]],
     body:
       stats.expenseBreakdown.length > 0
-        ? stats.expenseBreakdown.map((c) => [
-            c.name,
-            `${c.count} transaksi`,
-            `${c.percentage}%`,
-            formatRupiah(c.total),
-          ])
-        : [['Belum ada pengeluaran pada bulan ini', '-', '-', 'Rp 0']],
+        ? stats.expenseBreakdown.map((c) => {
+            const cmp = momMap.get(c.categoryId);
+            const diffStr = cmp
+              ? `${cmp.diffAmount > 0 ? '+' : ''}${formatRupiah(cmp.diffAmount)}${
+                  cmp.diffPercent !== null
+                    ? ` (${cmp.diffPercent > 0 ? `+${cmp.diffPercent}` : cmp.diffPercent}%)`
+                    : ''
+                }`
+              : '-';
+            return [c.name, `${c.count}x`, `${c.percentage}%`, formatRupiah(c.total), diffStr];
+          })
+        : [['Belum ada pengeluaran pada bulan ini', '-', '-', 'Rp 0', '-']],
   });
-  y = getLastTableY(doc, y + 20) + 5;
+  y = getLastTableY(doc, y + 18) + 4;
 
-  autoTable(doc, {
-    startY: y,
-    margin: { left: marginX, right: marginX },
-    theme: 'striped',
-    headStyles: { fillColor: [5, 150, 105], textColor: 255, fontSize: 8 },
-    styles: { fontSize: 8, cellPadding: 2.2 },
-    head: [['Kategori Pemasukan', 'Frekuensi', 'Porsi', 'Total Nominal']],
-    body:
-      stats.incomeBreakdown.length > 0
-        ? stats.incomeBreakdown.map((c) => [
-            c.name,
-            `${c.count} transaksi`,
-            `${c.percentage}%`,
-            formatRupiah(c.total),
-          ])
-        : [['Belum ada pemasukan pada bulan ini', '-', '-', 'Rp 0']],
-  });
-  y = getLastTableY(doc, y + 20) + 7;
+  // Side-by-side Sumber Pemasukan & Anggaran
+  if (stats.incomeBreakdown.length > 0 || rolloverBudgets.length > 0) {
+    y = ensureSpace(doc, y, 24);
+    const startGridY3 = y;
 
-  // Section 5: Budgets
-  y = drawSectionHeading(
-    doc,
-    `5. Pemantauan Anggaran (${formatMonthLabel(selectedMonth)})`,
-    'Realisasi belanja dibandingkan batas anggaran kategori',
-    y
-  );
-  autoTable(doc, {
-    startY: y,
-    margin: { left: marginX, right: marginX },
-    theme: 'striped',
-    headStyles: { fillColor: [51, 65, 85], textColor: 255, fontSize: 8 },
-    styles: { fontSize: 8, cellPadding: 2.2 },
-    head: [['Kategori', 'Batas Anggaran', 'Terpakai', 'Sisa / Selisih', 'Pemakaian', 'Status']],
-    body:
-      stats.budgetStatuses.length > 0
-        ? stats.budgetStatuses.map((b) => [
-            b.categoryName,
-            formatRupiah(b.budget.limit),
-            formatRupiah(b.spent),
-            formatRupiah(b.remaining),
-            `${b.percentage}%`,
-            b.status === 'exceeded' ? 'Melebihi Batas' : b.status === 'warning' ? 'Hampir Habis' : 'Aman',
-          ])
-        : [['Belum ada anggaran yang ditetapkan pada bulan ini', '-', '-', '-', '-', '-']],
-  });
-  y = getLastTableY(doc, y + 20) + 7;
-
-  // Section 6: Goals, Bills & Debts
-  y = drawSectionHeading(
-    doc,
-    '6. Target Tabungan, Tagihan Rutin & Utang/Piutang',
-    'Rekap rencana tabungan, jadwal kewajiban bulanan, dan catatan pinjaman',
-    y
-  );
-
-  if (state.goals.length > 0) {
     autoTable(doc, {
-      startY: y,
-      margin: { left: marginX, right: marginX },
+      startY: startGridY3,
+      margin: { left: marginX, right: marginX + halfW + 3 },
       theme: 'striped',
-      headStyles: { fillColor: [4, 120, 87], textColor: 255, fontSize: 8 },
-      styles: { fontSize: 8, cellPadding: 2.2 },
-      head: [['Target Tabungan', 'Terkumpul', 'Target', 'Progres', 'Tenggat']],
-      body: state.goals.map((g) => {
-        const pct = Math.min(100, Math.round((g.currentAmount / Math.max(1, g.targetAmount)) * 100));
-        return [
-          g.name,
-          formatRupiah(g.currentAmount),
-          formatRupiah(g.targetAmount),
-          `${pct}%`,
-          formatDateId(g.deadline),
-        ];
-      }),
+      headStyles: { fillColor: [5, 150, 105], textColor: 255, fontSize: 6.8, cellPadding: 1.4 },
+      styles: { fontSize: 6.8, cellPadding: 1.3 },
+      head: [['Sumber Pemasukan', 'Tx', 'Porsi', 'Total']],
+      body:
+        stats.incomeBreakdown.length > 0
+          ? stats.incomeBreakdown.map((c) => [
+              c.name,
+              `${c.count}x`,
+              `${c.percentage}%`,
+              formatRupiah(c.total),
+            ])
+          : [['Belum ada pemasukan', '-', '-', 'Rp 0']],
     });
-    y = getLastTableY(doc, y + 20) + 5;
+    const leftY3 = getLastTableY(doc, startGridY3 + 18);
+
+    autoTable(doc, {
+      startY: startGridY3,
+      margin: { left: marginX + halfW + 3, right: marginX },
+      theme: 'striped',
+      headStyles: { fillColor: [51, 65, 85], textColor: 255, fontSize: 6.8, cellPadding: 1.4 },
+      styles: { fontSize: 6.8, cellPadding: 1.3 },
+      head: [['Anggaran', 'Batas Efektif', 'Pakai', 'Status']],
+      body:
+        rolloverBudgets.length > 0
+          ? rolloverBudgets.map((b) => [
+              `${b.categoryName}${b.rolloverEnabled ? ' (Rollover)' : ''}`,
+              formatCompactRupiah(b.effectiveLimit),
+              `${formatCompactRupiah(b.spent)} (${b.percentage}%)`,
+              b.status === 'exceeded' ? 'Lewat' : b.status === 'warning' ? 'Waspada' : 'Aman',
+            ])
+          : [['Belum ada anggaran bulan ini', '-', '-', '-']],
+    });
+    const rightY3 = getLastTableY(doc, startGridY3 + 18);
+    y = Math.max(leftY3, rightY3) + 5;
   }
 
-  if (state.bills.length > 0) {
-    autoTable(doc, {
-      startY: y,
-      margin: { left: marginX, right: marginX },
-      theme: 'striped',
-      headStyles: { fillColor: [124, 58, 237], textColor: 255, fontSize: 8 },
-      styles: { fontSize: 8, cellPadding: 2.2 },
-      head: [['Tagihan Rutin', 'Tgl Jatuh Tempo', 'Dompet', 'Nominal', 'Status Bulan Ini']],
-      body: state.bills.map((b) => [
-        b.name,
-        `Tanggal ${b.dueDay}`,
-        walletMap.get(b.walletId) || '-',
-        formatRupiah(b.amount),
-        b.lastPaidMonth === selectedMonth ? 'Sudah Dibayar' : 'Belum Dibayar',
-      ]),
-    });
-    y = getLastTableY(doc, y + 20) + 5;
+  // Section 6: Target Tabungan, Tag Acara (#Event), & Utang/Piutang (Only non-empty tables)
+  if (state.goals.length > 0 || eventSummaries.length > 0 || state.debts.length > 0) {
+    y = drawCompactHeading(
+      doc,
+      '4. Rencana Tabungan, Tag Acara (#Event) & Utang/Piutang',
+      marginX,
+      y
+    );
+
+    if (state.goals.length > 0 || eventSummaries.length > 0) {
+      y = ensureSpace(doc, y, 20);
+      if (state.goals.length > 0 && eventSummaries.length > 0) {
+        const gStartY = y;
+        autoTable(doc, {
+          startY: gStartY,
+          margin: { left: marginX, right: marginX + halfW + 3 },
+          theme: 'striped',
+          headStyles: { fillColor: [4, 120, 87], textColor: 255, fontSize: 6.8, cellPadding: 1.3 },
+          styles: { fontSize: 6.7, cellPadding: 1.25 },
+          head: [['Target Tabungan', 'Terkumpul', 'Progres']],
+          body: state.goals.map((g) => {
+            const pct = Math.min(100, Math.round((g.currentAmount / Math.max(1, g.targetAmount)) * 100));
+            return [g.name, `${formatCompactRupiah(g.currentAmount)} / ${formatCompactRupiah(g.targetAmount)}`, `${pct}%`];
+          }),
+        });
+        const lY = getLastTableY(doc, gStartY + 15);
+
+        autoTable(doc, {
+          startY: gStartY,
+          margin: { left: marginX + halfW + 3, right: marginX },
+          theme: 'striped',
+          headStyles: { fillColor: [124, 58, 237], textColor: 255, fontSize: 6.8, cellPadding: 1.3 },
+          styles: { fontSize: 6.7, cellPadding: 1.25 },
+          head: [['Tag Acara (#Event)', 'Tx', 'Keluar / Masuk']],
+          body: eventSummaries.map((ev) => [
+            ev.tag,
+            `${ev.txCount}x`,
+            `-${formatCompactRupiah(ev.expenseTotal)}${ev.incomeTotal > 0 ? ` / +${formatCompactRupiah(ev.incomeTotal)}` : ''}`,
+          ]),
+        });
+        const rY = getLastTableY(doc, gStartY + 15);
+        y = Math.max(lY, rY) + 4;
+      } else if (state.goals.length > 0) {
+        autoTable(doc, {
+          startY: y,
+          margin: { left: marginX, right: marginX },
+          theme: 'striped',
+          headStyles: { fillColor: [4, 120, 87], textColor: 255, fontSize: 6.8, cellPadding: 1.4 },
+          styles: { fontSize: 6.8, cellPadding: 1.3 },
+          head: [['Target Tabungan', 'Terkumpul', 'Target', 'Progres', 'Tenggat']],
+          body: state.goals.map((g) => {
+            const pct = Math.min(100, Math.round((g.currentAmount / Math.max(1, g.targetAmount)) * 100));
+            return [g.name, formatRupiah(g.currentAmount), formatRupiah(g.targetAmount), `${pct}%`, formatDateId(g.deadline)];
+          }),
+        });
+        y = getLastTableY(doc, y + 15) + 4;
+      } else {
+        autoTable(doc, {
+          startY: y,
+          margin: { left: marginX, right: marginX },
+          theme: 'striped',
+          headStyles: { fillColor: [124, 58, 237], textColor: 255, fontSize: 6.8, cellPadding: 1.4 },
+          styles: { fontSize: 6.8, cellPadding: 1.3 },
+          head: [['Tag Acara (#Event)', 'Tx', 'Rentang Tanggal', 'Total Keluar', 'Total Masuk']],
+          body: eventSummaries.map((ev) => [
+            ev.tag,
+            `${ev.txCount}x`,
+            ev.lastDate !== ev.firstDate ? `${formatDateId(ev.firstDate)} - ${formatDateId(ev.lastDate)}` : formatDateId(ev.firstDate),
+            formatRupiah(ev.expenseTotal),
+            formatRupiah(ev.incomeTotal),
+          ]),
+        });
+        y = getLastTableY(doc, y + 15) + 4;
+      }
+    }
+
+    if (state.debts.length > 0) {
+      autoTable(doc, {
+        startY: y,
+        margin: { left: marginX, right: marginX },
+        theme: 'striped',
+        headStyles: { fillColor: [217, 119, 6], textColor: 255, fontSize: 6.8, cellPadding: 1.4 },
+        styles: { fontSize: 6.7, cellPadding: 1.3, overflow: 'linebreak' },
+        head: [['Pihak', 'Jenis', 'Total', 'Terbayar', 'Sisa', 'Jatuh Tempo', 'Status', 'Cicilan / Catatan']],
+        body: state.debts.map((d) => {
+          const s = getDebtPaymentSummary(d);
+          const historyText =
+            s.timeline.length > 0
+              ? s.timeline
+                  .map((p) => `${formatShortTxDateTime(p.date, p.time, p.createdAt)}: ${formatCompactRupiah(p.amount)}`)
+                  .join(' · ')
+              : d.note || '-';
+          return [
+            d.personName,
+            d.kind === 'receivable' ? 'Piutang' : 'Utang',
+            formatRupiah(s.totalAmount),
+            formatRupiah(s.paidAmount),
+            formatRupiah(s.remainingAmount),
+            d.dueDate ? formatDateId(d.dueDate) : '-',
+            d.isPaid ? 'Lunas' : s.paidAmount > 0 ? `Cicil ${s.progressPct}%` : 'Aktif',
+            historyText,
+          ];
+        }),
+      });
+      y = getLastTableY(doc, y + 16) + 5;
+    }
   }
 
-  if (state.debts.length > 0) {
-    autoTable(doc, {
-      startY: y,
-      margin: { left: marginX, right: marginX },
-      theme: 'striped',
-      headStyles: { fillColor: [217, 119, 6], textColor: 255, fontSize: 7.5 },
-      styles: { fontSize: 7.5, cellPadding: 2, overflow: 'linebreak' },
-      head: [['Pihak', 'Jenis', 'Total', 'Terbayar', 'Sisa', 'Jatuh Tempo', 'Status', 'Riwayat Cicilan / Catatan']],
-      body: state.debts.map((d) => {
-        const s = getDebtPaymentSummary(d);
-        const historyText =
-          s.timeline.length > 0
-            ? s.timeline
-                .map(
-                  (p) =>
-                    `${formatDateId(p.date)}${p.time ? ` ${p.time}` : ''}: ${formatRupiah(
-                      p.amount
-                    )} (sisa ${formatRupiah(p.remainingAfter)})`
-                )
-                .join('\n')
-            : d.note || '-';
-        return [
-          d.personName,
-          d.kind === 'receivable' ? 'Piutang' : 'Utang Saya',
-          formatRupiah(s.totalAmount),
-          formatRupiah(s.paidAmount),
-          formatRupiah(s.remainingAmount),
-          d.dueDate ? formatDateId(d.dueDate) : 'Tanpa jatuh tempo',
-          d.isPaid ? 'Lunas' : s.paidAmount > 0 ? `Dicicil ${s.progressPct}%` : 'Belum Lunas',
-          historyText,
-        ];
-      }),
-    });
-    y = getLastTableY(doc, y + 20) + 7;
-  } else if (state.goals.length === 0 && state.bills.length === 0) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(8.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text('Belum ada target tabungan, tagihan rutin, maupun catatan utang/piutang.', marginX, y + 3);
-    y += 10;
-  }
-
-  // Section 7: Full Transaction Log
+  // Section 7: Condensed Transaction Log
   const sortedAllTx = [...state.transactions].sort((a, b) => {
     if (b.date !== a.date) return b.date.localeCompare(a.date);
     const timeB = resolveDisplayTime(b.time, b.createdAt);
@@ -662,42 +761,43 @@ export function exportFullStatisticsPdf(params: {
     return b.createdAt.localeCompare(a.createdAt);
   });
 
-  y = drawSectionHeading(
+  y = drawCompactHeading(
     doc,
-    `7. Riwayat Lengkap Seluruh Transaksi (${sortedAllTx.length})`,
-    'Daftar lengkap catatan pemasukan, pengeluaran, dan transfer antar dompet',
-    y
+    `5. Riwayat Seluruh Transaksi (${sortedAllTx.length})`,
+    marginX,
+    y,
+    'Urutan terbaru'
   );
 
   autoTable(doc, {
     startY: y,
     margin: { left: marginX, right: marginX },
     theme: 'striped',
-    headStyles: { fillColor: [15, 23, 42], textColor: 255, fontSize: 8 },
-    styles: { fontSize: 7.5, cellPadding: 2.1, overflow: 'linebreak' },
+    headStyles: { fillColor: [15, 23, 42], textColor: 255, fontSize: 6.9, cellPadding: 1.4 },
+    styles: { fontSize: 6.6, cellPadding: 1.15, overflow: 'linebreak' },
     columnStyles: {
-      0: { cellWidth: 28 },
-      1: { cellWidth: 21 },
-      2: { cellWidth: 28 },
-      3: { cellWidth: 32 },
+      0: { cellWidth: 23 },
+      1: { cellWidth: 14 },
+      2: { cellWidth: 26 },
+      3: { cellWidth: 28 },
       4: { cellWidth: 'auto' },
-      5: { cellWidth: 28, halign: 'right' },
+      5: { cellWidth: 26, halign: 'right' },
     },
-    head: [['Tanggal & Jam', 'Tipe', 'Kategori', 'Dompet', 'Catatan', 'Nominal']],
+    head: [['Tgl & Jam', 'Tipe', 'Kategori', 'Dompet', 'Catatan', 'Nominal']],
     body:
       sortedAllTx.length > 0
         ? sortedAllTx.map((tx) => {
             const typeLabel =
-              tx.type === 'income' ? 'Pemasukan' : tx.type === 'transfer' ? 'Transfer' : 'Pengeluaran';
+              tx.type === 'income' ? 'Masuk' : tx.type === 'transfer' ? 'Transfer' : 'Keluar';
             const catLabel =
-              tx.type === 'transfer' ? 'Transfer Dompet' : categoryMap.get(tx.categoryId) || '-';
+              tx.type === 'transfer' ? 'Transfer' : categoryMap.get(tx.categoryId) || '-';
             const walLabel =
               tx.type === 'transfer'
                 ? `${walletMap.get(tx.walletId) || '-'} -> ${walletMap.get(tx.toWalletId || '') || '-'}`
                 : walletMap.get(tx.walletId) || '-';
             const sign = tx.type === 'income' ? '+' : tx.type === 'transfer' ? '' : '-';
             return [
-              formatDateTimeLabel(tx.date, tx.time, tx.createdAt),
+              formatShortTxDateTime(tx.date, tx.time, tx.createdAt),
               typeLabel,
               catLabel,
               walLabel,
@@ -714,14 +814,14 @@ export function exportFullStatisticsPdf(params: {
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
+    doc.setFontSize(6.8);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      `Catatan — Cadangan Data Statistik Lengkap · ${user.name} (${user.identifier})`,
+      `Catatan — Backup Laporan Terpadu · ${user.name} (${user.identifier})`,
       marginX,
-      pageHeight - 7
+      pageHeight - 5.5
     );
-    doc.text(`Halaman ${p} dari ${totalPages}`, pageWidth - marginX, pageHeight - 7, {
+    doc.text(`Hal ${p}/${totalPages}`, pageWidth - marginX, pageHeight - 5.5, {
       align: 'right',
     });
   }

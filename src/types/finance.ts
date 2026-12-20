@@ -90,6 +90,17 @@ export interface RecurringBill {
   lastPaidMonth?: string; // YYYY-MM
 }
 
+export interface TransactionTemplate {
+  id: string;
+  label: string;
+  type: TransactionType;
+  amount: number;
+  categoryId: string;
+  walletId?: string;
+  toWalletId?: string;
+  note: string;
+}
+
 export interface FinanceState {
   wallets: Wallet[];
   categories: Category[];

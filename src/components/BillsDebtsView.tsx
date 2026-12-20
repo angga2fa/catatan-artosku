@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
+  Calculator,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -13,7 +14,9 @@ import {
   History,
   Pencil,
   Plus,
+  Share2,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { Category, DebtRecord, RecurringBill, Wallet } from '../types/finance';
@@ -29,10 +32,14 @@ import {
   parseThousandDigits,
   resolveDisplayTime,
 } from '../utils/finance';
+import { ShareSplitCardData, SubscriptionItem } from '../utils/plusFeatures';
 import { CategoryIcon } from './CategoryIcon';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CurrencyInput } from './CurrencyInput';
+import { DebtPayoffModal } from './DebtPayoffModal';
 import { ModalPortal } from './ModalPortal';
+import { ShareSplitCardModal } from './ShareSplitCardModal';
+import { SubscriptionAuditSection } from './SubscriptionAuditSection';
 
 interface BillsDebtsViewProps {
   bills: RecurringBill[];
@@ -54,6 +61,15 @@ interface BillsDebtsViewProps {
   onDeleteDebtPayment: (debtId: string, paymentId: string) => void;
   onToggleDebtPaid: (id: string) => void;
   onDeleteDebt: (id: string) => void;
+  onOpenSplitBill?: () => void;
+  subscriptions?: SubscriptionItem[];
+  onAddSubscription?: (input: Omit<SubscriptionItem, 'id' | 'createdAt'>) => void;
+  onUpdateSubscription?: (
+    id: string,
+    patch: Partial<Omit<SubscriptionItem, 'id' | 'createdAt'>>
+  ) => void;
+  onDeleteSubscription?: (id: string) => void;
+  onRecordSubscriptionPayment?: (sub: SubscriptionItem) => void;
 }
 
 export function BillsDebtsView({
@@ -73,6 +89,12 @@ export function BillsDebtsView({
   onDeleteDebtPayment,
   onToggleDebtPaid,
   onDeleteDebt,
+  onOpenSplitBill,
+  subscriptions = [],
+  onAddSubscription,
+  onUpdateSubscription,
+  onDeleteSubscription,
+  onRecordSubscriptionPayment,
 }: BillsDebtsViewProps) {
   const [billModalOpen, setBillModalOpen] = useState(false);
   const [editingBill, setEditingBill] = useState<RecurringBill | null>(null);
@@ -100,6 +122,8 @@ export function BillsDebtsView({
   const [cicilWalletId, setCicilWalletId] = useState('');
   const [cicilNote, setCicilNote] = useState('');
   const [expandedHistoryIds, setExpandedHistoryIds] = useState<Record<string, boolean>>({});
+  const [debtSimOpen, setDebtSimOpen] = useState(false);
+  const [shareCardData, setShareCardData] = useState<ShareSplitCardData | null>(null);
 
   const [confirmDelete, setConfirmDelete] = useState<
     | { kind: 'bill' | 'debt'; id: string; name: string; hasSyncedWallet?: boolean }
@@ -447,6 +471,22 @@ export function BillsDebtsView({
         </div>
       </section>
 
+      {onAddSubscription &&
+        onUpdateSubscription &&
+        onDeleteSubscription &&
+        onRecordSubscriptionPayment && (
+          <SubscriptionAuditSection
+            subscriptions={subscriptions}
+            categories={categories}
+            wallets={wallets}
+            hideBalances={hideBalances}
+            onAddSubscription={onAddSubscription}
+            onUpdateSubscription={onUpdateSubscription}
+            onDeleteSubscription={onDeleteSubscription}
+            onRecordPayment={onRecordSubscriptionPayment}
+          />
+        )}
+
       {/* Utang & Piutang */}
       <section className="space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5">
@@ -465,14 +505,34 @@ export function BillsDebtsView({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={openAddDebtModal}
-            className="btn-press h-10 inline-flex items-center gap-2 px-4 rounded-xl border-2 border-black bg-[#FDE047] hover:bg-yellow-300 text-black nb-shadow-xs text-sm font-extrabold whitespace-nowrap self-start sm:self-auto"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>Catat Utang / Piutang</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setDebtSimOpen(true)}
+              className="btn-press h-10 inline-flex items-center gap-2 px-3.5 rounded-xl border-2 border-black bg-white hover:bg-[#FEF9C3] text-black nb-shadow-xs text-sm font-extrabold whitespace-nowrap"
+            >
+              <Calculator className="w-4 h-4" />
+              <span>Simulasi Lunas</span>
+            </button>
+            {onOpenSplitBill && (
+              <button
+                type="button"
+                onClick={onOpenSplitBill}
+                className="btn-press h-10 inline-flex items-center gap-2 px-3.5 rounded-xl border-2 border-black bg-[#38BDF8] hover:bg-sky-300 text-black nb-shadow-xs text-sm font-extrabold whitespace-nowrap"
+              >
+                <Users className="w-4 h-4" />
+                <span>Patungan / Split Bill</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openAddDebtModal}
+              className="btn-press h-10 inline-flex items-center gap-2 px-4 rounded-xl border-2 border-black bg-[#FDE047] hover:bg-yellow-300 text-black nb-shadow-xs text-sm font-extrabold whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <span>Catat Utang / Piutang</span>
+            </button>
+          </div>
         </div>
 
         <div className="bg-white nb-card rounded-2xl divide-y-2 divide-neutral-200 overflow-hidden">
@@ -587,6 +647,49 @@ export function BillsDebtsView({
                           <span>{isDebt ? 'Bayar Cicilan' : 'Terima Cicilan'}</span>
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const matchedWallet = item.walletId
+                            ? wallets.find((w) => w.id === item.walletId)
+                            : undefined;
+                          setShareCardData({
+                            cardKind: isDebt ? 'debt' : 'receivable',
+                            personName: item.personName,
+                            title: item.note?.trim() || item.personName,
+                            date: item.dueDate || getTodayIsoDate(),
+                            dueDateLabel: item.dueDate
+                              ? `Jatuh tempo ${formatDateId(item.dueDate)}`
+                              : 'Tanpa jatuh tempo',
+                            totalAmount: summary.totalAmount,
+                            paidAmount: summary.paidAmount,
+                            remainingAmount: summary.remainingAmount,
+                            isPaid: item.isPaid,
+                            participants: [
+                              {
+                                name: item.personName,
+                                amount: summary.remainingAmount,
+                                statusLabel: item.isPaid
+                                  ? 'Lunas'
+                                  : summary.paidAmount > 0
+                                  ? 'Cicilan berjalan'
+                                  : 'Belum lunas',
+                              },
+                            ],
+                            paymentWallet: matchedWallet
+                              ? {
+                                  name: matchedWallet.name,
+                                  accountNumber: matchedWallet.accountNumber,
+                                }
+                              : undefined,
+                          });
+                        }}
+                        className="btn-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#38BDF8] hover:bg-sky-300 text-black border-2 border-black nb-shadow-xs text-xs font-extrabold whitespace-nowrap"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Kartu WA</span>
+                      </button>
 
                       {hasPayments && (
                         <button
@@ -1447,6 +1550,21 @@ export function BillsDebtsView({
           }
           setConfirmDelete(null);
         }}
+      />
+
+      <DebtPayoffModal
+        isOpen={debtSimOpen}
+        onClose={() => setDebtSimOpen(false)}
+        debts={debts}
+        hideBalances={hideBalances}
+      />
+
+      <ShareSplitCardModal
+        isOpen={shareCardData !== null}
+        onClose={() => setShareCardData(null)}
+        cardData={shareCardData}
+        wallets={wallets}
+        hideBalances={hideBalances}
       />
     </div>
   );

@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
   Camera,
   Check,
   Cloud,
+  KeyRound,
+  Lock,
   LogOut,
   ShieldCheck,
   Smartphone,
@@ -12,6 +15,10 @@ import {
   User,
   X,
 } from 'lucide-react';
+import {
+  getDueNotificationEnabled,
+  setDueNotificationEnabled,
+} from '../utils/reminders';
 import { createEmptyState } from '../data/seed';
 import { updateCloudUserProfile } from '../services/firestoreFinance';
 import { FinanceState } from '../types/finance';
@@ -23,6 +30,13 @@ import {
   LocalFinanceBackupSummary,
   persistGuestProfileMetadata,
 } from '../utils/auth';
+import {
+  clearAppPin,
+  hasAppPin,
+  isValidPinFormat,
+  markSessionPinUnlocked,
+  setAppPin,
+} from '../utils/pinLock';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ModalPortal } from './ModalPortal';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -42,6 +56,7 @@ interface ProfileModalProps {
   onUpgradeToGoogle?: () => Promise<void>;
   onRequestLogout: () => void;
   onDeleteAccount?: () => Promise<void>;
+  onLockApp?: () => void;
 }
 
 function formatJoinDate(iso: string): string {
@@ -66,6 +81,7 @@ export function ProfileModal({
   onUpgradeToGoogle,
   onRequestLogout,
   onDeleteAccount,
+  onLockApp,
 }: ProfileModalProps) {
   const isGuest = isGuestUser(user);
   const [nameInput, setNameInput] = useState(user.name);
@@ -82,8 +98,20 @@ export function ProfileModal({
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteErr, setDeleteErr] = useState('');
   const [confirmAction, setConfirmAction] = useState<
-    'name' | 'save-avatar' | 'remove-avatar' | 'migrate-local' | 'delete-account' | null
+    'name' | 'save-avatar' | 'remove-avatar' | 'migrate-local' | 'delete-account' | 'remove-pin' | null
   >(null);
+  const [pinEnabled, setPinEnabled] = useState(() => hasAppPin(user.id));
+  const [pinFormOpen, setPinFormOpen] = useState(false);
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
+  const [pinQuestion, setPinQuestion] = useState('Nama kucing pertama');
+  const [pinKeyword, setPinKeyword] = useState('');
+  const [pinErr, setPinErr] = useState('');
+  const [pinMsg, setPinMsg] = useState('');
+  const [pinRecoveryCode, setPinRecoveryCode] = useState<string | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [dueNotifEnabled, setDueNotifEnabled] = useState(() => getDueNotificationEnabled(user.id));
+  const [dueNotifFeedback, setDueNotifFeedback] = useState('');
 
   const localBackups: LocalFinanceBackupSummary[] = useMemo(() => {
     if (!isOpen || isGuest) return [];
@@ -102,8 +130,19 @@ export function ProfileModal({
       setDeletingAccount(false);
       setDeleteErr('');
       setConfirmAction(null);
+      setPinEnabled(hasAppPin(user.id));
+      setPinFormOpen(false);
+      setPinDraft('');
+      setPinConfirm('');
+      setPinQuestion('Nama kucing pertama');
+      setPinKeyword('');
+      setPinErr('');
+      setPinMsg('');
+      setPinRecoveryCode(null);
+      setDueNotifEnabled(getDueNotificationEnabled(user.id));
+      setDueNotifFeedback('');
     }
-  }, [isOpen, user.name]);
+  }, [isOpen, user.id, user.name]);
 
   useEffect(() => {
     if (localBackups.length > 0 && !selectedLocalId) {
@@ -472,6 +511,308 @@ export function ProfileModal({
               </div>
             )}
 
+            {/* Keamanan & Kunci PIN */}
+            <div className="pt-5 border-t-2 border-black space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-display font-extrabold text-black flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-md bg-[#FDE047] text-black border border-black flex items-center justify-center">
+                    <Lock className="w-3.5 h-3.5" />
+                  </span>
+                  <span>Kunci PIN Keamanan</span>
+                </h3>
+                <span
+                  className={`text-xs font-extrabold ${
+                    pinEnabled ? 'text-emerald-700' : 'text-neutral-600'
+                  }`}
+                >
+                  {pinEnabled ? 'Aktif' : 'Nonaktif'}
+                </span>
+              </div>
+
+              <div className="rounded-xl border-2 border-black bg-neutral-50 p-3.5 space-y-3">
+                <p className="text-xs font-medium text-neutral-700 leading-relaxed">
+                  Lindungi saldo dan catatan transaksi dengan PIN 4–6 angka khusus di perangkat ini setiap kali aplikasi dibuka.
+                </p>
+
+                {pinMsg && (
+                  <p className="text-xs font-extrabold text-emerald-700 flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{pinMsg}</span>
+                  </p>
+                )}
+
+                {pinRecoveryCode && (
+                  <div className="rounded-xl border-2 border-black bg-[#FDE047] p-3 space-y-1">
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-black">
+                      Kode Pemulihan PIN (Simpan Baik-Baik)
+                    </div>
+                    <div className="text-base font-extrabold font-mono tracking-widest text-black select-all">
+                      {pinRecoveryCode}
+                    </div>
+                    <p className="text-[11px] font-semibold text-neutral-800">
+                      Gunakan kode ini jika lupa PIN, atau verifikasi ulang lewat akun Google Anda.
+                    </p>
+                  </div>
+                )}
+
+                {pinErr && (
+                  <p role="alert" className="text-xs font-bold text-black bg-[#FB7185] border-2 border-black rounded-lg px-3 py-2">
+                    {pinErr}
+                  </p>
+                )}
+
+                {pinFormOpen ? (
+                  <div className="space-y-2.5 bg-white border-2 border-black rounded-xl p-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label htmlFor="pin-draft" className="block text-[11px] font-extrabold uppercase text-neutral-700 mb-1">
+                          PIN Baru (4–6 angka)
+                        </label>
+                        <input
+                          id="pin-draft"
+                          type="password"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          maxLength={6}
+                          value={pinDraft}
+                          onChange={(e) => setPinDraft(e.target.value.replace(/[^\d]/g, ''))}
+                          placeholder="Contoh: 1234"
+                          className="w-full h-10 px-3 text-sm font-extrabold font-mono tracking-widest text-black bg-white border-2 border-black rounded-lg"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="pin-confirm" className="block text-[11px] font-extrabold uppercase text-neutral-700 mb-1">
+                          Ulangi PIN
+                        </label>
+                        <input
+                          id="pin-confirm"
+                          type="password"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          maxLength={6}
+                          value={pinConfirm}
+                          onChange={(e) => setPinConfirm(e.target.value.replace(/[^\d]/g, ''))}
+                          placeholder="Ulangi angka"
+                          className="w-full h-10 px-3 text-sm font-extrabold font-mono tracking-widest text-black bg-white border-2 border-black rounded-lg"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t-2 border-black/15 space-y-2">
+                      <div>
+                        <label htmlFor="pin-question" className="block text-[11px] font-extrabold uppercase text-neutral-700 mb-1">
+                          Petunjuk / Pertanyaan Keamanan
+                        </label>
+                        <input
+                          id="pin-question"
+                          type="text"
+                          maxLength={80}
+                          value={pinQuestion}
+                          onChange={(e) => setPinQuestion(e.target.value)}
+                          placeholder="Contoh: Nama kucing pertama"
+                          className="w-full h-9 px-3 text-xs font-bold text-black bg-white border-2 border-black rounded-lg"
+                        />
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {[
+                            'Nama kucing pertama',
+                            'Kota kelahiran',
+                            'Makanan favorit',
+                            'Nama panggilan',
+                          ].map((q) => (
+                            <button
+                              key={q}
+                              type="button"
+                              onClick={() => setPinQuestion(q)}
+                              className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                                pinQuestion === q
+                                  ? 'bg-[#FDE047] border-black text-black'
+                                  : 'bg-neutral-50 border-neutral-300 text-neutral-700 hover:border-black'
+                              }`}
+                            >
+                              {q}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label htmlFor="pin-keyword" className="block text-[11px] font-extrabold uppercase text-neutral-700 mb-1">
+                          Kata Kunci Rahasia (Wajib untuk Reset PIN)
+                        </label>
+                        <input
+                          id="pin-keyword"
+                          type="text"
+                          maxLength={60}
+                          value={pinKeyword}
+                          onChange={(e) => setPinKeyword(e.target.value)}
+                          placeholder="Contoh: Mochi, Bandung, Bakso..."
+                          className="w-full h-10 px-3 text-xs font-bold text-black bg-white border-2 border-black rounded-lg"
+                        />
+                        <p className="text-[10px] font-medium text-neutral-600 mt-1">
+                          Kata kunci ini wajib dimasukkan sebelum login Google saat lupa PIN. Tidak sensitif huruf besar/kecil.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinFormOpen(false);
+                          setPinErr('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg border-2 border-black bg-white text-xs font-bold text-black hover:bg-neutral-100"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pinBusy}
+                        onClick={() => {
+                          setPinErr('');
+                          setPinMsg('');
+                          if (!isValidPinFormat(pinDraft)) {
+                            setPinErr('Masukkan 4 hingga 6 angka PIN.');
+                            return;
+                          }
+                          if (pinDraft !== pinConfirm) {
+                            setPinErr('Konfirmasi PIN tidak sama.');
+                            return;
+                          }
+                          if (pinKeyword.trim().length < 2) {
+                            setPinErr('Masukkan kata kunci rahasia minimal 2 karakter (misal nama kucing).');
+                            return;
+                          }
+                          setPinBusy(true);
+                          void setAppPin(user.id, pinDraft, {
+                            securityQuestion: pinQuestion.trim() || 'Kata kunci pribadi',
+                            securityAnswer: pinKeyword,
+                          })
+                            .then(({ recoveryCode }) => {
+                              markSessionPinUnlocked(user.id);
+                              setPinEnabled(true);
+                              setPinFormOpen(false);
+                              setPinDraft('');
+                              setPinConfirm('');
+                              setPinKeyword('');
+                              setPinRecoveryCode(recoveryCode);
+                              setPinMsg('Kunci PIN & kata kunci keamanan berhasil disimpan.');
+                            })
+                            .catch((err) => {
+                              setPinErr(err instanceof Error ? err.message : 'Gagal menyimpan PIN.');
+                            })
+                            .finally(() => setPinBusy(false));
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg border-2 border-black bg-[#34D399] hover:bg-[#10B981] nb-shadow-xs text-xs font-extrabold text-black disabled:opacity-60"
+                      >
+                        {pinBusy ? 'Menyimpan...' : 'Simpan PIN'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPinErr('');
+                        setPinMsg('');
+                        setPinDraft('');
+                        setPinConfirm('');
+                        setPinQuestion('Nama kucing pertama');
+                        setPinKeyword('');
+                        setPinFormOpen(true);
+                      }}
+                      className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FDE047] hover:bg-yellow-300 border-2 border-black nb-shadow-xs text-black text-xs font-extrabold"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>{pinEnabled ? 'Ubah PIN' : 'Aktifkan PIN'}</span>
+                    </button>
+                    {pinEnabled && onLockApp && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onLockApp();
+                        }}
+                        className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#38BDF8] border-2 border-black nb-shadow-xs text-black text-xs font-extrabold"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Kunci Sekarang</span>
+                      </button>
+                    )}
+                    {pinEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinErr('');
+                          setPinMsg('');
+                          setConfirmAction('remove-pin');
+                        }}
+                        className="btn-press inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-[#FB7185] border-2 border-black text-black text-xs font-bold"
+                      >
+                        <span>Matikan PIN</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Pengingat Tagihan & Notifikasi Browser */}
+            <div className="pt-5 border-t-2 border-black space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-display font-extrabold text-black flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-md bg-[#34D399] text-black border border-black flex items-center justify-center">
+                    <Bell className="w-3.5 h-3.5" />
+                  </span>
+                  <span>Notifikasi Pengingat Tagihan</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDueNotifFeedback('');
+                    if (dueNotifEnabled) {
+                      setDueNotificationEnabled(user.id, false);
+                      setDueNotifEnabled(false);
+                      setDueNotifFeedback('Notifikasi pengingat dimatikan.');
+                      return;
+                    }
+                    if (typeof Notification === 'undefined') {
+                      setDueNotifFeedback('Browser ini belum mendukung notifikasi.');
+                      return;
+                    }
+                    if (Notification.permission === 'granted') {
+                      setDueNotificationEnabled(user.id, true);
+                      setDueNotifEnabled(true);
+                      setDueNotifFeedback('Notifikasi pengingat aktif.');
+                      return;
+                    }
+                    void Notification.requestPermission().then((perm) => {
+                      if (perm === 'granted') {
+                        setDueNotificationEnabled(user.id, true);
+                        setDueNotifEnabled(true);
+                        setDueNotifFeedback('Notifikasi pengingat aktif.');
+                      } else {
+                        setDueNotifFeedback('Izin notifikasi ditolak di browser.');
+                      }
+                    });
+                  }}
+                  className={`btn-press px-3 py-1.5 rounded-lg border-2 border-black text-xs font-extrabold ${
+                    dueNotifEnabled
+                      ? 'bg-[#34D399] text-black nb-shadow-xs'
+                      : 'bg-white hover:bg-[#FDE047] text-black'
+                  }`}
+                >
+                  {dueNotifEnabled ? 'Aktif' : 'Aktifkan'}
+                </button>
+              </div>
+              <p className="text-xs font-medium text-neutral-700 leading-relaxed">
+                Tampilkan pengingat browser otomatis saat ada tagihan atau utang yang jatuh tempo.
+              </p>
+              {dueNotifFeedback && (
+                <p className="text-xs font-bold text-emerald-700">{dueNotifFeedback}</p>
+              )}
+            </div>
+
             {/* Account Storage Info */}
             <div className="pt-5 border-t-2 border-black space-y-3">
               <h3 className="text-sm font-display font-extrabold text-black flex items-center gap-2">
@@ -612,7 +953,9 @@ export function ProfileModal({
         <ConfirmDialog
           isOpen={confirmAction !== null}
           variant={
-            confirmAction === 'remove-avatar' || confirmAction === 'delete-account'
+            confirmAction === 'remove-avatar' ||
+            confirmAction === 'delete-account' ||
+            confirmAction === 'remove-pin'
               ? 'danger'
               : 'primary'
           }
@@ -623,6 +966,8 @@ export function ProfileModal({
               ? 'Simpan Foto Profil Baru?'
               : confirmAction === 'remove-avatar'
               ? 'Hapus Foto Profil?'
+              : confirmAction === 'remove-pin'
+              ? 'Matikan Kunci PIN Keamanan?'
               : confirmAction === 'delete-account'
               ? 'Hapus Akun Secara Permanen?'
               : 'Impor Data Lama ke Akun?'
@@ -634,6 +979,8 @@ export function ProfileModal({
               ? 'Terapkan foto profil yang Anda pilih ke akun Catatan Anda?'
               : confirmAction === 'remove-avatar'
               ? 'Foto profil kustom akan dihapus dan tampilan dikembalikan ke inisial nama Anda.'
+              : confirmAction === 'remove-pin'
+              ? 'Kunci PIN di perangkat ini akan dinonaktifkan sehingga aplikasi bisa langsung dibuka tanpa PIN.'
               : confirmAction === 'delete-account'
               ? `Semua data keuangan (${walletCount} dompet, ${transactionCount} transaksi) dan akun Google "${user.identifier}" di Catatan akan dihapus permanen dan tidak bisa dikembalikan. Google mungkin meminta konfirmasi login ulang.`
               : `Data keuangan dari catatan lama "${selectedBackup?.name || ''}" akan disalin ke akun ini dan menggantikan isi saat ini.`
@@ -645,6 +992,8 @@ export function ProfileModal({
               ? 'Ya, Simpan Foto'
               : confirmAction === 'remove-avatar'
               ? 'Ya, Hapus Foto'
+              : confirmAction === 'remove-pin'
+              ? 'Ya, Matikan PIN'
               : confirmAction === 'delete-account'
               ? 'Ya, Hapus Akun Permanen'
               : 'Ya, Impor Data'
@@ -660,6 +1009,11 @@ export function ProfileModal({
               void executeSaveAvatar();
             } else if (confirmAction === 'remove-avatar') {
               void executeRemoveAvatar();
+            } else if (confirmAction === 'remove-pin') {
+              clearAppPin(user.id);
+              setPinEnabled(false);
+              setPinMsg('Kunci PIN keamanan dimatikan.');
+              setConfirmAction(null);
             } else if (confirmAction === 'migrate-local') {
               executeMigrateLocalBackup();
             } else if (confirmAction === 'delete-account') {

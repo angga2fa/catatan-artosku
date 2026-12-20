@@ -187,6 +187,45 @@ export function computeMonthlySummary(transactions: Transaction[], monthKey: str
   };
 }
 
+export interface MonthlyComparison {
+  prevMonthKey: string;
+  prevMonthShortLabel: string;
+  prevIncome: number;
+  prevExpense: number;
+  expenseChangePct: number | null;
+  incomeChangePct: number | null;
+}
+
+export function computeMonthlyComparison(
+  transactions: Transaction[],
+  monthKey: string
+): MonthlyComparison {
+  const prevMonthKey = shiftMonthKey(monthKey, -1);
+  const current = computeMonthlySummary(transactions, monthKey);
+  const prev = computeMonthlySummary(transactions, prevMonthKey);
+  const [, m] = prevMonthKey.split('-').map(Number);
+  const prevMonthShortLabel = MONTHS_SHORT_ID[(m || 1) - 1] || prevMonthKey;
+
+  const expenseChangePct =
+    prev.expense > 0
+      ? Math.round(((current.expense - prev.expense) / prev.expense) * 100)
+      : null;
+
+  const incomeChangePct =
+    prev.income > 0
+      ? Math.round(((current.income - prev.income) / prev.income) * 100)
+      : null;
+
+  return {
+    prevMonthKey,
+    prevMonthShortLabel,
+    prevIncome: prev.income,
+    prevExpense: prev.expense,
+    expenseChangePct,
+    incomeChangePct,
+  };
+}
+
 export function computeCategoryBreakdown(
   transactions: Transaction[],
   categories: Category[],
@@ -663,4 +702,86 @@ export function findLinkedDebtInitialTransaction(
       t.note.startsWith(expectedPrefix)
   );
 }
+
+export function countUrgentDueItems(
+  bills: RecurringBill[],
+  debts: DebtRecord[],
+  monthKey: string
+): { urgentBills: number; urgentDebts: number; totalUrgent: number } {
+  const urgentBills = bills.filter((bill) => {
+    const info = getBillDueStatus(bill, monthKey);
+    return info.status === 'overdue' || info.status === 'today' || info.status === 'soon';
+  }).length;
+
+  const urgentDebts = debts.filter((debt) => {
+    if (debt.isPaid || !debt.dueDate) return false;
+    const info = getDebtDueStatus(debt);
+    return info.status === 'overdue' || info.status === 'today' || info.status === 'soon';
+  }).length;
+
+  return {
+    urgentBills,
+    urgentDebts,
+    totalUrgent: urgentBills + urgentDebts,
+  };
+}
+
+export interface CategoryComparisonItem {
+  categoryId: string;
+  name: string;
+  color: string;
+  icon: Category['icon'];
+  currentTotal: number;
+  previousTotal: number;
+  diffAmount: number;
+  diffPercent: number | null;
+}
+
+export function computeCategoryComparison(
+  transactions: Transaction[],
+  categories: Category[],
+  monthKey: string,
+  type: 'income' | 'expense' = 'expense'
+): CategoryComparisonItem[] {
+  const prevMonthKey = shiftMonthKey(monthKey, -1);
+  const currentMap = new Map<string, number>();
+  const previousMap = new Map<string, number>();
+
+  for (const tx of transactions) {
+    if (tx.type !== type) continue;
+    const m = getMonthKey(tx.date);
+    if (m === monthKey) {
+      currentMap.set(tx.categoryId, (currentMap.get(tx.categoryId) ?? 0) + tx.amount);
+    } else if (m === prevMonthKey) {
+      previousMap.set(tx.categoryId, (previousMap.get(tx.categoryId) ?? 0) + tx.amount);
+    }
+  }
+
+  const allCatIds = new Set<string>([...currentMap.keys(), ...previousMap.keys()]);
+  const catMap = new Map(categories.map((c) => [c.id, c]));
+
+  const items: CategoryComparisonItem[] = [];
+  for (const categoryId of allCatIds) {
+    const currentTotal = currentMap.get(categoryId) ?? 0;
+    const previousTotal = previousMap.get(categoryId) ?? 0;
+    if (currentTotal === 0 && previousTotal === 0) continue;
+    const cat = catMap.get(categoryId);
+    const diffAmount = currentTotal - previousTotal;
+    const diffPercent =
+      previousTotal > 0 ? Math.round((diffAmount / previousTotal) * 100) : null;
+    items.push({
+      categoryId,
+      name: cat?.name ?? 'Lainnya',
+      color: cat?.color ?? '#64748B',
+      icon: cat?.icon ?? 'tag',
+      currentTotal,
+      previousTotal,
+      diffAmount,
+      diffPercent,
+    });
+  }
+
+  return items.sort((a, b) => Math.abs(b.diffAmount) - Math.abs(a.diffAmount));
+}
+
 

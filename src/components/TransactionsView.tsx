@@ -1,17 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   Download,
+  FileSpreadsheet,
   ListOrdered,
   Pencil,
   Plus,
+  Repeat,
   RotateCcw,
   ScanLine,
   Search,
   SlidersHorizontal,
+  Square,
   Tags,
   Trash2,
+  Users,
+  Wand2,
 } from 'lucide-react';
 import { Category, Transaction, TransactionSortBy, TransactionType, Wallet } from '../types/finance';
 import {
@@ -23,6 +29,7 @@ import {
   resolveDisplayTime,
   transactionsToCsv,
 } from '../utils/finance';
+import { extractEventTagsFromNote, listAllEventTags } from '../utils/proFeatures';
 import { CategoryIcon } from './CategoryIcon';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -35,9 +42,18 @@ interface TransactionsViewProps {
   hideBalances: boolean;
   onOpenNewTx: (type?: TransactionType) => void;
   onOpenReceiptScanner?: () => void;
+  onViewTx?: (tx: Transaction) => void;
   onEditTx: (tx: Transaction) => void;
   onDeleteTx: (id: string) => void;
+  onBulkDeleteTx?: (ids: string[]) => void;
+  onBulkUpdateCategory?: (ids: string[], categoryId: string) => void;
   onManageCategories?: () => void;
+  onOpenCsvImport?: () => void;
+  onOpenRecurring?: () => void;
+  onOpenSplitBill?: () => void;
+  onOpenSmartRules?: () => void;
+  dueRecurringCount?: number;
+  activeSmartRulesCount?: number;
 }
 
 export function TransactionsView({
@@ -49,20 +65,34 @@ export function TransactionsView({
   hideBalances,
   onOpenNewTx,
   onOpenReceiptScanner,
+  onViewTx,
   onEditTx,
   onDeleteTx,
+  onBulkDeleteTx,
+  onBulkUpdateCategory,
   onManageCategories,
+  onOpenCsvImport,
+  onOpenRecurring,
+  onOpenSplitBill,
+  onOpenSmartRules,
+  dueRecurringCount = 0,
+  activeSmartRulesCount = 0,
 }: TransactionsViewProps) {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<TransactionType | 'all'>('all');
   const [walletFilter, setWalletFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [eventTagFilter, setEventTagFilter] = useState<string>('all');
   const [monthFilter, setMonthFilter] = useState<string>(selectedMonth);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [sortBy, setSortBy] = useState<TransactionSortBy>('newest');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkCategoryId, setBulkCategoryId] = useState('');
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
   useEffect(() => {
     setMonthFilter(selectedMonth);
@@ -74,11 +104,14 @@ export function TransactionsView({
     setTypeFilter('all');
     setWalletFilter('all');
     setCategoryFilter('all');
+    setEventTagFilter('all');
     setStartDate('');
     setEndDate('');
     setSortBy('newest');
     setMonthFilter(selectedMonth);
   }, [lastSavedTxNonce, selectedMonth]);
+
+  const allEventTags = useMemo(() => listAllEventTags(transactions), [transactions]);
 
   const monthOptions = useMemo(() => {
     const keys = new Set<string>([selectedMonth]);
@@ -88,20 +121,34 @@ export function TransactionsView({
     return Array.from(keys).sort((a, b) => b.localeCompare(a));
   }, [transactions, selectedMonth]);
 
-  const filtered = useMemo(
-    () =>
-      filterTransactions(transactions, {
-        search,
-        type: typeFilter,
-        walletId: walletFilter,
-        categoryId: categoryFilter,
-        monthKey: monthFilter,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-        sortBy,
-      }),
-    [transactions, search, typeFilter, walletFilter, categoryFilter, monthFilter, startDate, endDate, sortBy]
-  );
+  const filtered = useMemo(() => {
+    const base = filterTransactions(transactions, {
+      search,
+      type: typeFilter,
+      walletId: walletFilter,
+      categoryId: categoryFilter,
+      monthKey: monthFilter,
+      startDate: startDate || undefined,
+      endDate: endDate || undefined,
+      sortBy,
+    });
+    if (eventTagFilter === 'all') return base;
+    const targetLower = eventTagFilter.toLowerCase();
+    return base.filter((tx) =>
+      extractEventTagsFromNote(tx.note).some((t) => t.toLowerCase() === targetLower)
+    );
+  }, [
+    transactions,
+    search,
+    typeFilter,
+    walletFilter,
+    categoryFilter,
+    eventTagFilter,
+    monthFilter,
+    startDate,
+    endDate,
+    sortBy,
+  ]);
 
   const isAmountSort = sortBy === 'highest' || sortBy === 'lowest';
 
@@ -152,6 +199,7 @@ export function TransactionsView({
   const hasActiveFilter =
     search.trim() !== '' ||
     typeFilter !== 'all' ||
+    eventTagFilter !== 'all' ||
     activeDetailFilterCount > 0;
 
   const walletMap = new Map(wallets.map((w) => [w.id, w]));
@@ -162,6 +210,7 @@ export function TransactionsView({
     setTypeFilter('all');
     setWalletFilter('all');
     setCategoryFilter('all');
+    setEventTagFilter('all');
     setMonthFilter(selectedMonth);
     setStartDate('');
     setEndDate('');
@@ -179,6 +228,28 @@ export function TransactionsView({
     URL.revokeObjectURL(url);
   };
 
+  const toggleSelectTx = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectedVisibleIds = useMemo(
+    () => filtered.filter((tx) => selectedIds.has(tx.id)).map((tx) => tx.id),
+    [filtered, selectedIds]
+  );
+
+  const selectedNonTransferIds = useMemo(
+    () =>
+      filtered
+        .filter((tx) => selectedIds.has(tx.id) && tx.type !== 'transfer')
+        .map((tx) => tx.id),
+    [filtered, selectedIds]
+  );
+
   const renderTransactionRow = (tx: Transaction, includeDateInMeta = false) => {
     const cat = categoryMap.get(tx.categoryId);
     const wallet = walletMap.get(tx.walletId);
@@ -186,15 +257,32 @@ export function TransactionsView({
     const isIncome = tx.type === 'income';
     const isTransfer = tx.type === 'transfer';
     const timeStr = resolveDisplayTime(tx.time, tx.createdAt);
+    const isSelected = selectedIds.has(tx.id);
 
     return (
       <div
         key={tx.id}
-        className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 hover:bg-[#FEF9C3]/50 transition-colors"
+        className={`flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 transition-colors ${
+          selectMode && isSelected ? 'bg-[#FEF9C3]' : 'hover:bg-[#FEF9C3]/50'
+        }`}
       >
+        {selectMode && (
+          <button
+            type="button"
+            onClick={() => toggleSelectTx(tx.id)}
+            aria-label={isSelected ? 'Batal pilih transaksi' : 'Pilih transaksi'}
+            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-black"
+          >
+            {isSelected ? (
+              <CheckSquare className="w-5 h-5 text-black fill-[#FDE047]" />
+            ) : (
+              <Square className="w-5 h-5 text-neutral-500" />
+            )}
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => onEditTx(tx)}
+          onClick={() => (selectMode ? toggleSelectTx(tx.id) : onViewTx ? onViewTx(tx) : onEditTx(tx))}
           className="flex items-center gap-3 min-w-0 flex-1 text-left focus:outline-none"
         >
           <span
@@ -293,6 +381,33 @@ export function TransactionsView({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
+          {onOpenRecurring && (
+            <button
+              type="button"
+              onClick={onOpenRecurring}
+              className="btn-press relative h-10 inline-flex items-center gap-1.5 px-3.5 rounded-xl border-2 border-black bg-white text-black hover:bg-[#FDE047] nb-shadow-xs text-xs sm:text-sm font-bold whitespace-nowrap"
+            >
+              <Repeat className="w-4 h-4" />
+              <span>Jadwal Rutin</span>
+              {dueRecurringCount > 0 && (
+                <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FB7185] border border-black text-[10px] font-extrabold text-black inline-flex items-center justify-center">
+                  {dueRecurringCount}
+                </span>
+              )}
+            </button>
+          )}
+          {onOpenSmartRules && (
+            <button
+              type="button"
+              onClick={onOpenSmartRules}
+              className="btn-press h-10 inline-flex items-center gap-1.5 px-3.5 rounded-xl border-2 border-black bg-white text-black hover:bg-[#FDE047] nb-shadow-xs text-xs sm:text-sm font-bold whitespace-nowrap"
+            >
+              <Wand2 className="w-4 h-4" />
+              <span>
+                Aturan Otomatis{activeSmartRulesCount > 0 ? ` (${activeSmartRulesCount})` : ''}
+              </span>
+            </button>
+          )}
           {onManageCategories && (
             <button
               type="button"
@@ -301,6 +416,16 @@ export function TransactionsView({
             >
               <Tags className="w-4 h-4" />
               <span>Kategori</span>
+            </button>
+          )}
+          {onOpenCsvImport && (
+            <button
+              type="button"
+              onClick={onOpenCsvImport}
+              className="btn-press h-10 inline-flex items-center gap-1.5 px-3.5 rounded-xl border-2 border-black bg-white text-black hover:bg-[#38BDF8] nb-shadow-xs text-xs sm:text-sm font-bold whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Impor CSV</span>
             </button>
           )}
           <button
@@ -319,6 +444,16 @@ export function TransactionsView({
             >
               <ScanLine className="w-4 h-4" />
               <span>Scan Struk</span>
+            </button>
+          )}
+          {onOpenSplitBill && (
+            <button
+              type="button"
+              onClick={onOpenSplitBill}
+              className="btn-press h-10 inline-flex items-center gap-1.5 px-3.5 rounded-xl bg-[#38BDF8] hover:bg-sky-300 text-black border-2 border-black nb-shadow-xs text-xs sm:text-sm font-extrabold whitespace-nowrap"
+            >
+              <Users className="w-4 h-4" />
+              <span>Patungan</span>
             </button>
           )}
           <button
@@ -403,6 +538,47 @@ export function TransactionsView({
             Periode: {monthFilter === 'all' ? 'Semua Bulan' : formatMonthLabel(monthFilter)}
           </span>
         </div>
+
+        {allEventTags.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-600 mr-1">
+              Label Acara:
+            </span>
+            <button
+              type="button"
+              onClick={() => setEventTagFilter('all')}
+              className={`px-2.5 py-1 rounded-lg border-2 text-xs font-bold whitespace-nowrap ${
+                eventTagFilter === 'all'
+                  ? 'bg-[#FDE047] text-black border-black font-extrabold'
+                  : 'bg-white text-neutral-700 border-neutral-300 hover:border-black'
+              }`}
+            >
+              Semua
+            </button>
+            {allEventTags.map((tag) => {
+              const active = eventTagFilter.toLowerCase() === tag.toLowerCase();
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => {
+                    setEventTagFilter(active ? 'all' : tag);
+                    if (!active && monthFilter !== 'all') {
+                      setMonthFilter('all');
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-lg border-2 text-xs font-bold whitespace-nowrap ${
+                    active
+                      ? 'bg-black text-[#FDE047] border-black font-extrabold'
+                      : 'bg-white text-black border-black hover:bg-[#FEF9C3]'
+                  }`}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {filtersOpen && (
           <div
@@ -524,7 +700,7 @@ export function TransactionsView({
 
         {/* Summary strip */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t-2 border-black text-xs">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-black font-bold tabular-nums">
               {filtered.length} transaksi
             </span>
@@ -538,6 +714,27 @@ export function TransactionsView({
                 <span>Reset</span>
               </button>
             )}
+            {(onBulkDeleteTx || onBulkUpdateCategory) && filtered.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectMode((prev) => {
+                    const next = !prev;
+                    if (!next) setSelectedIds(new Set());
+                    else if (!bulkCategoryId && categories.length > 0) {
+                      setBulkCategoryId(categories.find((c) => c.type === 'expense')?.id || categories[0].id);
+                    }
+                    return next;
+                  });
+                }}
+                className={`btn-press inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border-2 border-black font-extrabold ${
+                  selectMode ? 'bg-black text-[#FDE047]' : 'bg-white text-black hover:bg-[#FDE047]'
+                }`}
+              >
+                <CheckSquare className="w-3 h-3" />
+                <span>{selectMode ? 'Selesai Pilih' : 'Pilih Banyak'}</span>
+              </button>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums font-mono">
             <span className="text-emerald-700 font-extrabold">
@@ -548,6 +745,71 @@ export function TransactionsView({
             </span>
           </div>
         </div>
+
+        {selectMode && filtered.length > 0 && (
+          <div className="animate-reveal rounded-xl border-2 border-black bg-[#FEF9C3] p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedVisibleIds.length === filtered.length) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(filtered.map((t) => t.id)));
+                  }
+                }}
+                className="btn-press px-2.5 py-1 rounded-lg border-2 border-black bg-white hover:bg-[#FDE047] font-extrabold text-black"
+              >
+                {selectedVisibleIds.length === filtered.length ? 'Batal Pilih Semua' : `Pilih Semua (${filtered.length})`}
+              </button>
+              <span className="font-extrabold text-black tabular-nums">
+                {selectedVisibleIds.length} dipilih
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onBulkUpdateCategory && selectedNonTransferIds.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="Pilih kategori tujuan"
+                    value={bulkCategoryId}
+                    onChange={(e) => setBulkCategoryId(e.target.value)}
+                    className="h-8 px-2 text-xs font-bold text-black bg-white border-2 border-black rounded-lg max-w-[160px]"
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!bulkCategoryId}
+                    onClick={() => {
+                      onBulkUpdateCategory(selectedNonTransferIds, bulkCategoryId);
+                      setSelectedIds(new Set());
+                      setSelectMode(false);
+                    }}
+                    className="btn-press h-8 px-2.5 rounded-lg border-2 border-black bg-[#34D399] hover:bg-[#10B981] font-extrabold text-black"
+                  >
+                    Pindah Kategori
+                  </button>
+                </div>
+              )}
+
+              {onBulkDeleteTx && selectedVisibleIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="btn-press h-8 px-3 rounded-lg border-2 border-black bg-[#FB7185] hover:bg-rose-400 font-extrabold text-black inline-flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus ({selectedVisibleIds.length})</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Transactions List */}
@@ -638,6 +900,20 @@ export function TransactionsView({
             onDeleteTx(deleteTarget.id);
             setDeleteTarget(null);
           }
+        }}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmBulkDelete}
+        title={`Hapus ${selectedVisibleIds.length} Transaksi Terpilih?`}
+        description={`Semua ${selectedVisibleIds.length} transaksi yang dipilih akan dihapus dan saldo dompet terkait disesuaikan otomatis.`}
+        confirmLabel={`Ya, Hapus ${selectedVisibleIds.length}`}
+        onCancel={() => setConfirmBulkDelete(false)}
+        onConfirm={() => {
+          onBulkDeleteTx?.(selectedVisibleIds);
+          setConfirmBulkDelete(false);
+          setSelectedIds(new Set());
+          setSelectMode(false);
         }}
       />
     </div>

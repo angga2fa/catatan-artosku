@@ -300,3 +300,178 @@ export function CategoryDonutChart({
     </div>
   );
 }
+
+export interface NetWorthChartPoint {
+  monthKey: string;
+  label: string;
+  walletAssets: number;
+  netWorth: number;
+}
+
+interface NetWorthTrendChartProps {
+  data: NetWorthChartPoint[];
+  hideBalances?: boolean;
+}
+
+export function NetWorthTrendChart({ data, hideBalances = false }: NetWorthTrendChartProps) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
+  if (data.length === 0) {
+    return (
+      <div className="py-10 text-center text-sm font-semibold text-neutral-500">
+        Belum ada data tren kekayaan bersih.
+      </div>
+    );
+  }
+
+  const values = data.map((d) => d.netWorth);
+  const rawMin = Math.min(...values, 0);
+  const rawMax = Math.max(...values, 0);
+  const span = rawMax - rawMin || Math.max(Math.abs(rawMax), 1_000_000);
+  const minVal = rawMin === 0 ? 0 : rawMin - span * 0.1;
+  const maxVal = rawMax === 0 && rawMin === 0 ? 1_000_000 : rawMax + span * 0.1;
+  const effectiveSpan = maxVal - minVal || 1;
+
+  const chartHeight = 176;
+  const chartWidth = 520;
+  const paddingLeft = 66;
+  const paddingRight = 18;
+  const paddingTop = 18;
+  const paddingBottom = 28;
+  const plotWidth = chartWidth - paddingLeft - paddingRight;
+  const plotHeight = chartHeight - paddingTop - paddingBottom;
+
+  const getY = (val: number) =>
+    paddingTop + plotHeight * (1 - (val - minVal) / effectiveSpan);
+  const getX = (idx: number) =>
+    data.length === 1
+      ? paddingLeft + plotWidth / 2
+      : paddingLeft + (idx / (data.length - 1)) * plotWidth;
+
+  const points = data.map((d, idx) => ({
+    ...d,
+    x: getX(idx),
+    y: getY(d.netWorth),
+  }));
+
+  const linePath = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+  const baselineY = getY(Math.max(minVal, Math.min(maxVal, 0)));
+  const areaPath = `${linePath} L ${points[points.length - 1].x} ${baselineY} L ${points[0].x} ${baselineY} Z`;
+
+  const yTicks = [minVal, (minVal + maxVal) / 2, maxVal].map((value) => ({
+    value: Math.round(value),
+    y: getY(value),
+  }));
+
+  const hovered = hoveredIdx !== null ? points[hoveredIdx] : null;
+
+  return (
+    <div className="relative">
+      {hovered && (
+        <div className="animate-reveal mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#FDE047] text-black nb-card-sm px-3 py-2 text-xs">
+          <span className="font-extrabold">Akhir {hovered.label}</span>
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4 tabular-nums font-mono font-bold">
+            <span>Kekayaan Bersih: {formatRupiah(hovered.netWorth, hideBalances)}</span>
+            <span>Aset Dompet: {formatRupiah(hovered.walletAssets, hideBalances)}</span>
+          </div>
+        </div>
+      )}
+
+      <svg
+        viewBox={`0 0 ${chartWidth} ${chartHeight}`}
+        className="w-full h-auto overflow-visible select-none"
+        role="img"
+        aria-label="Grafik tren kekayaan bersih 6 bulan terakhir"
+      >
+        {yTicks.map((tick, idx) => (
+          <g key={idx}>
+            <line
+              x1={paddingLeft}
+              x2={chartWidth - paddingRight}
+              y1={tick.y}
+              y2={tick.y}
+              stroke="currentColor"
+              className={idx === 0 ? 'text-black' : 'text-neutral-300'}
+              strokeDasharray={idx === 0 ? undefined : '4 4'}
+              strokeWidth={idx === 0 ? 1.5 : 1.5}
+            />
+            <text
+              x={paddingLeft - 8}
+              y={tick.y + 4}
+              textAnchor="end"
+              className="fill-neutral-700 text-[11px] font-bold font-mono tabular-nums"
+            >
+              {hideBalances
+                ? '•••'
+                : tick.value === 0
+                ? '0'
+                : `${tick.value < 0 ? '-' : ''}${formatCompactRupiah(Math.abs(tick.value)).replace('Rp ', '')}`}
+            </text>
+          </g>
+        ))}
+
+        {rawMin < 0 && rawMax > 0 && (
+          <line
+            x1={paddingLeft}
+            x2={chartWidth - paddingRight}
+            y1={baselineY}
+            y2={baselineY}
+            stroke="#000000"
+            strokeWidth={1.5}
+            strokeDasharray="3 3"
+          />
+        )}
+
+        <path d={areaPath} fill="#34D399" fillOpacity={0.22} />
+        <path
+          d={linePath}
+          fill="none"
+          stroke="#000000"
+          strokeWidth={3}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+
+        {points.map((p, idx) => {
+          const isHovered = hoveredIdx === idx;
+          return (
+            <g
+              key={p.monthKey}
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onMouseLeave={() => setHoveredIdx(null)}
+              onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
+              className="cursor-pointer"
+            >
+              <rect
+                x={p.x - 24}
+                y={paddingTop}
+                width={48}
+                height={plotHeight}
+                fill="transparent"
+              />
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={isHovered ? 6.5 : 4.5}
+                fill={p.netWorth < 0 ? '#FB7185' : isHovered ? '#FDE047' : '#34D399'}
+                stroke="#000000"
+                strokeWidth={2}
+              />
+              <text
+                x={p.x}
+                y={chartHeight - 8}
+                textAnchor="middle"
+                className={`text-[11px] font-bold transition-colors ${
+                  isHovered ? 'fill-black font-extrabold' : 'fill-neutral-600'
+                }`}
+              >
+                {p.label}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+

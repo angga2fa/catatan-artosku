@@ -275,13 +275,16 @@ export function IconPicker({
                 aria-label={`Pilih ${opt.label}`}
                 aria-pressed={selected}
                 onClick={() => onChange(opt.key)}
-                className={`h-9 rounded-lg border-2 flex items-center justify-center transition-colors ${
+                className={`h-10 rounded-lg border-2 flex items-center justify-center transition-colors ${
                   selected
                     ? 'border-black bg-[#34D399] text-black nb-shadow-xs'
                     : 'border-black bg-white text-black hover:bg-[#FEF9C3]'
                 }`}
               >
-                <CategoryIcon icon={opt.key} className="w-4 h-4" />
+                <CategoryIcon
+                  icon={opt.key}
+                  className={opt.key.startsWith('logo-') ? 'w-6 h-6' : 'w-4 h-4'}
+                />
               </button>
             );
           })}

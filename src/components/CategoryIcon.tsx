@@ -123,6 +123,7 @@ import {
   isBadgeIconKey,
   isCustomLogoDataUrl,
 } from '../utils/customLogo';
+import { renderAuthenticBrandMark } from './BrandLogoMarks';
 
 interface CategoryIconProps {
   icon: IconKey;
@@ -340,373 +341,42 @@ export function getIconLabel(icon: IconKey): string {
   return ICON_LIBRARY.find((item) => item.key === icon)?.label || 'Ikon';
 }
 
-function renderMonogramRect(text: string, className: string, fontSize = 7.4, rounded = 4) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-      <rect x="2" y="4" width="20" height="16" rx={rounded} stroke="currentColor" strokeWidth="2.1" />
-      <text
-        x="12"
-        y="14.6"
-        textAnchor="middle"
-        fill="currentColor"
-        fontSize={fontSize}
-        fontWeight="900"
-        fontFamily="ui-sans-serif, system-ui, sans-serif"
-        letterSpacing="-0.3"
-      >
-        {text}
-      </text>
-    </svg>
-  );
-}
-
-function renderMonogramCircle(text: string, className: string, fontSize = 7.6) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-      <circle cx="12" cy="12" r="9.2" stroke="currentColor" strokeWidth="2.1" />
-      <text
-        x="12"
-        y="14.7"
-        textAnchor="middle"
-        fill="currentColor"
-        fontSize={fontSize}
-        fontWeight="900"
-        fontFamily="ui-sans-serif, system-ui, sans-serif"
-        letterSpacing="-0.25"
-      >
-        {text}
-      </text>
-    </svg>
-  );
-}
-
-function renderBrandMark(icon: string, className: string) {
-  switch (icon) {
-    // Bank & E-Wallet
-    case 'logo-bca':
-      return renderMonogramRect('BCA', className, 7.4);
-    case 'logo-mandiri':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M3 15.5c4-4 7-4 10-1.5 2.3 1.9 4.5 1.8 8-.5" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
-          <path d="M4 11c3.5-3.2 6.5-3.2 9.2-1 2 1.6 4.2 1.6 6.8-.2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          <text x="12" y="21" textAnchor="middle" fill="currentColor" fontSize="5.2" fontWeight="900" fontFamily="ui-sans-serif, system-ui, sans-serif">MDR</text>
-        </svg>
-      );
-    case 'logo-bri':
-      return renderMonogramRect('BRI', className, 7.6);
-    case 'logo-bni':
-      return renderMonogramRect('BNI', className, 7.6);
-    case 'logo-bsi':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" />
-          <path d="M16.5 6.5l1.2 1.8 2-.5-1.2 1.7 1.2 1.7-2-.5-1.2 1.8-.3-2.1-1.9-.6 1.9-.7.3-2.6z" fill="currentColor" />
-          <text x="11" y="15" textAnchor="middle" fill="currentColor" fontSize="7" fontWeight="900" fontFamily="ui-sans-serif, system-ui, sans-serif">BSI</text>
-        </svg>
-      );
-    case 'logo-cimb':
-      return renderMonogramRect('CIMB', className, 6);
-    case 'logo-permata':
-      return renderMonogramCircle('PRM', className, 6.2);
-    case 'logo-danamon':
-      return renderMonogramCircle('DNM', className, 6);
-    case 'logo-btn':
-      return renderMonogramRect('BTN', className, 7.5);
-    case 'logo-ocbc':
-      return renderMonogramRect('OCBC', className, 5.8);
-    case 'logo-seabank':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" />
-          <path d="M15.2 8.8c-.7-.8-1.9-1.2-3.2-1.2-1.9 0-3.2.9-3.2 2.2 0 1.4 1.3 1.9 3.3 2.3 2 .4 3.2.9 3.2 2.4 0 1.4-1.4 2.3-3.5 2.3-1.5 0-2.8-.5-3.6-1.4" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-jago':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" strokeWidth="2.1" />
-          <path d="M14.5 7.5v6.8a3.2 3.2 0 0 1-6.2 1.1" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-jenius':
-      return renderMonogramCircle('JNS', className, 6.2);
-    case 'logo-neobank':
-      return renderMonogramRect('NEO', className, 7.2, 6);
-    case 'logo-superbank':
-      return renderMonogramCircle('SUP', className, 6.2);
-    case 'logo-krom':
-      return renderMonogramRect('KRM', className, 6.8);
-    case 'logo-linebank':
-      return renderMonogramRect('LINE', className, 6.1, 6);
-    case 'logo-allo':
-      return renderMonogramCircle('allo', className, 6.8);
-    case 'logo-gopay':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <rect x="2.5" y="5" width="19" height="14" rx="4" stroke="currentColor" strokeWidth="2" />
-          <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="2.2" />
-          <circle cx="12" cy="12" r="1.4" fill="currentColor" />
-        </svg>
-      );
-    case 'logo-ovo':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeWidth="2.6" />
-          <circle cx="12" cy="12" r="3.4" stroke="currentColor" strokeWidth="2.2" />
-        </svg>
-      );
-    case 'logo-dana':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <rect x="3" y="6" width="18" height="12" rx="6" stroke="currentColor" strokeWidth="2.1" />
-          <path d="M6.5 12c1.8-1.5 3.6-1.5 5.5 0 1.9 1.5 3.7 1.5 5.5 0" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-shopeepay':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M5 9h14l-1.2 10.5a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8L5 9Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-          <path d="M8.5 9V7.5a3.5 3.5 0 0 1 7 0V9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          <path d="M14 12.6c-.5-.5-1.2-.8-2-.8-1.2 0-2 .6-2 1.4 0 .9.8 1.2 2 1.4 1.2.3 2 .6 2 1.5 0 .9-.9 1.5-2.1 1.5-.9 0-1.7-.3-2.2-.8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-linkaja':
-      return renderMonogramRect('Link', className, 6.4, 5);
-    case 'logo-isaku':
-      return renderMonogramCircle('i.s', className, 8);
-    case 'logo-astrapay':
-      return renderMonogramCircle('AP', className, 8.2);
-    case 'logo-sakuku':
-      return renderMonogramRect('SKK', className, 6.8, 5);
-    case 'logo-qris':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <rect x="3.5" y="3.5" width="7" height="7" rx="1.2" stroke="currentColor" strokeWidth="2" />
-          <rect x="13.5" y="3.5" width="7" height="7" rx="1.2" stroke="currentColor" strokeWidth="2" />
-          <rect x="3.5" y="13.5" width="7" height="7" rx="1.2" stroke="currentColor" strokeWidth="2" />
-          <rect x="5.8" y="5.8" width="2.4" height="2.4" fill="currentColor" />
-          <rect x="15.8" y="5.8" width="2.4" height="2.4" fill="currentColor" />
-          <rect x="5.8" y="15.8" width="2.4" height="2.4" fill="currentColor" />
-          <path d="M14 14h2.5v2.5H14zm4 0h2.5v2.5H18zm-4 4h2.5v2.5H14zm4 0h2.5v2.5H18z" fill="currentColor" />
-        </svg>
-      );
-    case 'logo-rupiah':
-      return renderMonogramCircle('Rp', className, 9.2);
-    case 'logo-paypal':
-      return renderMonogramRect('PP', className, 8.8, 5);
-    case 'logo-visa':
-      return renderMonogramRect('VISA', className, 6.3, 3);
-    case 'logo-mastercard':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <circle cx="9.2" cy="12" r="5.8" stroke="currentColor" strokeWidth="2" />
-          <circle cx="14.8" cy="12" r="5.8" stroke="currentColor" strokeWidth="2" />
-        </svg>
-      );
-
-    // Layanan, Toko, Operator & Investasi
-    case 'logo-tokopedia':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M6 8.5h12v10a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 18.5v-10Z" stroke="currentColor" strokeWidth="2" />
-          <path d="M9 8.5V6.5a3 3 0 0 1 6 0v2" stroke="currentColor" strokeWidth="2" />
-          <circle cx="9.6" cy="13.5" r="1.7" stroke="currentColor" strokeWidth="1.7" />
-          <circle cx="14.4" cy="13.5" r="1.7" stroke="currentColor" strokeWidth="1.7" />
-          <path d="M10.8 17l1.2 1.2 1.2-1.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'logo-shopee':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M5 8.5h14l-1.1 11a2 2 0 0 1-2 1.8H8.1a2 2 0 0 1-2-1.8L5 8.5Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-          <path d="M8.5 8.5V7a3.5 3.5 0 0 1 7 0v1.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          <path d="M14.3 12.2c-.5-.5-1.3-.8-2.2-.8-1.3 0-2.1.6-2.1 1.5s.8 1.3 2.2 1.6c1.4.3 2.2.7 2.2 1.6 0 1-1 1.7-2.4 1.7-1 0-1.9-.3-2.5-.9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-lazada':
-      return renderMonogramRect('LAZ', className, 7.2, 5);
-    case 'logo-blibli':
-      return renderMonogramCircle('BLI', className, 6.8);
-    case 'logo-tiktok':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M14 4v10.2a3.6 3.6 0 1 1-3-3.5" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M14 5.5c1 2.2 2.9 3.6 5.2 3.8" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-bukalapak':
-      return renderMonogramRect('BL', className, 8.6, 5);
-    case 'logo-gojek':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M12 4a8 8 0 1 0 7.7 10.2" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-          <circle cx="12" cy="12" r="2.8" fill="currentColor" />
-        </svg>
-      );
-    case 'logo-grab':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M17.8 8.2A7.5 7.5 0 1 0 19.2 14h-6.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M19.2 14v3.2" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-pln':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <rect x="3" y="3.5" width="18" height="17" rx="3.5" stroke="currentColor" strokeWidth="2" />
-          <path d="M13 6.5L8.2 13h3.6l-.8 4.5L15.8 11h-3.6l.8-4.5Z" fill="currentColor" />
-        </svg>
-      );
-    case 'logo-pdam':
-      return renderMonogramCircle('PAM', className, 6.2);
-    case 'logo-bpjs':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M12 3l7.5 3.2v5.6c0 4.5-3.2 7.8-7.5 9.2-4.3-1.4-7.5-4.7-7.5-9.2V6.2L12 3Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-          <path d="M12 8.5v7M8.5 12h7" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-telkomsel':
-      return renderMonogramRect('TSEL', className, 5.8, 5);
-    case 'logo-xl':
-      return renderMonogramCircle('XL', className, 8.6);
-    case 'logo-indosat':
-      return renderMonogramRect('IM3', className, 7.2, 5);
-    case 'logo-tri':
-      return renderMonogramCircle('3', className, 11);
-    case 'logo-smartfren':
-      return renderMonogramRect('SF', className, 8.6, 5);
-    case 'logo-indihome':
-      return renderMonogramRect('IH', className, 8.6, 5);
-    case 'logo-biznet':
-      return renderMonogramRect('BZN', className, 6.8, 5);
-    case 'logo-netflix':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <rect x="3.5" y="3.5" width="17" height="17" rx="3.5" stroke="currentColor" strokeWidth="2" />
-          <path d="M8.5 17.5V6.5l7 11V6.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'logo-spotify':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.1" />
-          <path d="M7.5 9.6c3.2-1 6.7-.8 9.4.7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          <path d="M8.3 12.6c2.6-.8 5.4-.6 7.7.6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-          <path d="M9.1 15.4c2-.5 4.2-.4 6 .5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-youtube':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <rect x="2.5" y="5" width="19" height="14" rx="4" stroke="currentColor" strokeWidth="2" />
-          <path d="M10.2 9.2l5.2 2.8-5.2 2.8V9.2Z" fill="currentColor" />
-        </svg>
-      );
-    case 'logo-apple':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M14.8 4.2c-.8.9-2 1.5-3.1 1.4-.1-1.1.4-2.2 1.2-3 .8-.9 2.1-1.5 3-1.6.1 1.1-.3 2.3-1.1 3.2Z" fill="currentColor" />
-          <path d="M16.2 12.6c0-2 1.6-3 1.7-3.1-.9-1.3-2.3-1.5-2.8-1.5-1.2-.1-2.3.7-2.9.7-.6 0-1.5-.7-2.5-.7-1.3 0-2.5.8-3.1 1.9-1.3 2.3-.3 5.8.9 7.6.6.9 1.4 1.9 2.3 1.9.9 0 1.3-.6 2.4-.6 1.1 0 1.4.6 2.4.6 1 0 1.6-.9 2.2-1.8.7-1 .9-2 1-2.1-.1 0-1.6-.6-1.6-2.9Z" stroke="currentColor" strokeWidth="1.7" />
-        </svg>
-      );
-    case 'logo-google':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M19.8 12.2c0-.6-.1-1.2-.2-1.7H12v3.3h4.4a3.8 3.8 0 0 1-1.6 2.5v2h2.6c1.5-1.4 2.4-3.5 2.4-6.1Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-          <path d="M12 20c2.2 0 4-.7 5.4-1.9l-2.6-2c-.7.5-1.7.8-2.8.8-2.2 0-4-1.5-4.7-3.4H4.6v2.1A8 8 0 0 0 12 20Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-          <path d="M7.3 13.5a4.8 4.8 0 0 1 0-3V8.4H4.6a8 8 0 0 0 0 7.2l2.7-2.1Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-          <path d="M12 7.1c1.2 0 2.3.4 3.1 1.2l2.3-2.3A8 8 0 0 0 4.6 8.4l2.7 2.1C8 8.6 9.8 7.1 12 7.1Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'logo-indomaret':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M4 10h16v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19v-9Z" stroke="currentColor" strokeWidth="2" />
-          <path d="M3 10l1.6-4.8A1.5 1.5 0 0 1 6 4.2h12a1.5 1.5 0 0 1 1.4 1L21 10H3Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-          <path d="M9 20.5v-5.2a1.2 1.2 0 0 1 1.2-1.2h3.6a1.2 1.2 0 0 1 1.2 1.2v5.2" stroke="currentColor" strokeWidth="1.9" />
-        </svg>
-      );
-    case 'logo-alfamart':
-      return renderMonogramRect('ALFA', className, 5.9, 3);
-    case 'logo-superindo':
-      return renderMonogramCircle('S·I', className, 7.6);
-    case 'logo-pertamina':
-      return renderMonogramRect('PTM', className, 6.8, 4);
-    case 'logo-shell':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M12 4C7.2 4 4 7.6 4 12.2c0 2.7 1.2 4.9 3.2 6.2L9 20h6l1.8-1.6c2-1.3 3.2-3.5 3.2-6.2C20 7.6 16.8 4 12 4Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-          <path d="M12 4v15M8.5 5.4L10.5 19M15.5 5.4L13.5 19" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-      );
-    case 'logo-kai':
-      return renderMonogramRect('KAI', className, 7.6, 5);
-    case 'logo-traveloka':
-      return renderMonogramCircle('TVL', className, 6.4);
-    case 'logo-tiketcom':
-      return renderMonogramRect('tkt', className, 7.8, 5);
-    case 'logo-starbucks':
-      return renderMonogramCircle('SBUX', className, 5.4);
-    case 'logo-mcd':
-      return (
-        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
-          <path d="M4.5 19V10.2C4.5 6.8 6.4 5 8.4 5s3.6 2 3.6 6c0-4 1.7-6 3.6-6s3.9 1.8 3.9 5.2V19" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'logo-kfc':
-      return renderMonogramRect('KFC', className, 7.5, 4);
-    case 'logo-jne':
-      return renderMonogramRect('JNE', className, 7.5, 4);
-    case 'logo-jnt':
-      return renderMonogramRect('J&T', className, 7.4, 4);
-    case 'logo-bibit':
-      return renderMonogramCircle('BBT', className, 6.4);
-    case 'logo-ajaib':
-      return renderMonogramCircle('AJB', className, 6.4);
-    case 'logo-pegadaian':
-      return renderMonogramRect('PGD', className, 6.8, 4);
-    default:
-      return null;
-  }
-}
-
-export function CategoryIcon({ icon, className = 'w-4 h-4' }: CategoryIconProps) {
+export function CategoryIcon({ icon, className = 'w-5 h-5' }: CategoryIconProps) {
   if (isCustomLogoDataUrl(icon)) {
     return (
       <img
         src={icon}
-        alt="Logo kustom"
-        className={`${className} rounded-[4px] object-contain bg-white/95 shrink-0`}
+        alt=""
+        className={`${className} rounded-[22%] object-contain shrink-0`}
         draggable={false}
       />
     );
   }
 
   if (isBadgeIconKey(icon)) {
-    const text = getBadgeIconText(icon);
-    const fontSize = text.length <= 2 ? 10 : text.length === 3 ? 8.2 : text.length === 4 ? 6.6 : 5.4;
+    const label = getBadgeIconText(icon).toUpperCase();
+    const fontSize = label.length <= 2 ? 12.5 : label.length <= 4 ? 9 : label.length <= 6 ? 7 : 5.8;
     return (
-      <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+      <svg viewBox="0 0 32 32" className={`${className} shrink-0`} fill="none" aria-hidden="true">
+        <rect x="1.5" y="1.5" width="29" height="29" rx="7.5" fill="currentColor" opacity="0.16" />
+        <rect x="1.5" y="1.5" width="29" height="29" rx="7.5" stroke="currentColor" strokeWidth="1.8" />
         <text
-          x="12"
-          y="15.4"
+          x="16"
+          y={label.length <= 4 ? '20' : '18.5'}
           textAnchor="middle"
           fill="currentColor"
           fontSize={fontSize}
           fontWeight="900"
           fontFamily="ui-sans-serif, system-ui, sans-serif"
-          letterSpacing="-0.3"
         >
-          {text}
+          {label}
         </text>
       </svg>
     );
   }
 
   if (icon.startsWith('logo-')) {
-    return renderBrandMark(icon, className) || <Tag className={className} />;
+    return renderAuthenticBrandMark(icon, className) || <Tag className={className} />;
   }
 
   switch (icon) {

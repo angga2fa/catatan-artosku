@@ -226,6 +226,8 @@ export function clearLocalUserArtifacts(
   try {
     storage.removeItem(`anggafinance_hide_acc_${uid}`);
     storage.removeItem(`landeanfinance_data_${uid}`);
+    storage.removeItem(`catatan_subscriptions_v1_${uid}`);
+    storage.removeItem(`catatan_smart_rules_v1_${uid}`);
     const rawUsers = storage.getItem(USERS_STORAGE_KEY);
     if (!rawUsers) return;
     const parsed = JSON.parse(rawUsers);

@@ -5,6 +5,7 @@ import {
   buildDebtInitialTransaction,
   computeBudgetStatuses,
   computeCategoryBreakdown,
+  computeMonthlyComparison,
   computeMonthlySummary,
   computeTotalBalance,
   filterTransactions,
@@ -79,6 +80,35 @@ test('computeMonthlySummary excludes transfers and calculates net and savingsRat
   assert.equal(summary.expense, 4592000);
   assert.equal(summary.net, 9158000);
   assert.equal(summary.savingsRate, 67);
+});
+
+test('computeMonthlyComparison compares expense and income vs previous month and excludes transfers', () => {
+  const txs = [
+    { id: 'oct-in', type: 'income' as const, amount: 10000000, categoryId: 'cat-gaji', walletId: 'w1', date: '2026-10-01', note: 'Gaji Okt', createdAt: '2026-10-01T08:00:00Z' },
+    { id: 'oct-out', type: 'expense' as const, amount: 4000000, categoryId: 'cat-makan', walletId: 'w1', date: '2026-10-10', note: 'Belanja Okt', createdAt: '2026-10-10T08:00:00Z' },
+    { id: 'oct-tr', type: 'transfer' as const, amount: 9000000, categoryId: 'transfer', walletId: 'w1', toWalletId: 'w2', date: '2026-10-15', note: 'Pindah', createdAt: '2026-10-15T08:00:00Z' },
+    { id: 'nov-in', type: 'income' as const, amount: 12000000, categoryId: 'cat-gaji', walletId: 'w1', date: '2026-11-01', note: 'Gaji Nov', createdAt: '2026-11-01T08:00:00Z' },
+    { id: 'nov-out', type: 'expense' as const, amount: 3000000, categoryId: 'cat-makan', walletId: 'w1', date: '2026-11-10', note: 'Belanja Nov', createdAt: '2026-11-10T08:00:00Z' },
+    { id: 'dec-out', type: 'expense' as const, amount: 4500000, categoryId: 'cat-makan', walletId: 'w1', date: '2026-12-10', note: 'Belanja Des', createdAt: '2026-12-10T08:00:00Z' },
+  ];
+
+  const novVsOct = computeMonthlyComparison(txs, '2026-11');
+  assert.equal(novVsOct.prevMonthKey, '2026-10');
+  assert.equal(novVsOct.prevMonthShortLabel, 'Okt');
+  assert.equal(novVsOct.prevExpense, 4000000);
+  assert.equal(novVsOct.prevIncome, 10000000);
+  assert.equal(novVsOct.expenseChangePct, -25);
+  assert.equal(novVsOct.incomeChangePct, 20);
+
+  const decVsNov = computeMonthlyComparison(txs, '2026-12');
+  assert.equal(decVsNov.expenseChangePct, 50);
+  assert.equal(decVsNov.incomeChangePct, -100);
+
+  // Previous month has zero activity -> null pct
+  const octVsSep = computeMonthlyComparison(txs, '2026-10');
+  assert.equal(octVsSep.prevMonthShortLabel, 'Sep');
+  assert.equal(octVsSep.expenseChangePct, null);
+  assert.equal(octVsSep.incomeChangePct, null);
 });
 
 test('wallet balance updates atomically on income, expense, transfer, and revert', () => {
@@ -578,4 +608,710 @@ test('buildReceiptHistoryNote and normalizeParsedReceipt embed detected items wi
     assert.deepEqual(parsed.data.items, ['Kopi Kaleng', 'Roti Coklat']);
   }
 });
+
+test('transaction template helpers add, load, remove, and isolate templates per user', async () => {
+  const {
+    addTransactionTemplate,
+    loadTransactionTemplates,
+    removeTransactionTemplate,
+  } = await import('./templates');
+
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  assert.deepEqual(loadTransactionTemplates('u1', mockStorage), []);
+
+  const afterAdd1 = addTransactionTemplate(
+    'u1',
+    {
+      label: 'Kopi Pagi',
+      type: 'expense',
+      amount: 22000,
+      categoryId: 'cat-makan',
+      walletId: 'wal-gopay',
+      note: 'Kopi susu gula aren',
+    },
+    mockStorage
+  );
+  assert.equal(afterAdd1.length, 1);
+  assert.equal(afterAdd1[0].label, 'Kopi Pagi');
+  assert.equal(afterAdd1[0].amount, 22000);
+
+  const afterAdd2 = addTransactionTemplate(
+    'u1',
+    {
+      label: 'Bensin Motor',
+      type: 'expense',
+      amount: 35000,
+      categoryId: 'cat-transport',
+      note: 'Pertamax',
+    },
+    mockStorage
+  );
+  assert.equal(afterAdd2.length, 2);
+  assert.equal(afterAdd2[0].label, 'Bensin Motor');
+
+  // User isolation
+  assert.deepEqual(loadTransactionTemplates('u2', mockStorage), []);
+
+  // Remove first added template
+  const afterRemove = removeTransactionTemplate('u1', afterAdd1[0].id, mockStorage);
+  assert.equal(afterRemove.length, 1);
+  assert.equal(afterRemove[0].label, 'Bensin Motor');
+});
+
+test('pinLock sets, verifies, rejects wrong PIN, validates recovery code and security keyword, and clears per-user PIN safely', async () => {
+  const {
+    setAppPin,
+    verifyAppPin,
+    hasAppPin,
+    hasPinRecoveryCode,
+    hasPinSecurityKeyword,
+    getPinSecurityQuestion,
+    verifyPinRecoveryCode,
+    verifyPinSecurityKeyword,
+    clearAppPin,
+    getAppPinDigits,
+  } = await import('./pinLock');
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+
+  const expenseDefaults = DEFAULT_CATEGORIES.filter((c) => c.type === 'expense');
+  assert.ok(expenseDefaults.length >= 30);
+
+  assert.equal(hasAppPin('u1', mockStorage), false);
+  const { recoveryCode } = await setAppPin(
+    'u1',
+    '2580',
+    {
+      securityQuestion: 'Nama kucing pertama',
+      securityAnswer: '  Mochi Putih ',
+    },
+    mockStorage
+  );
+  assert.equal(recoveryCode.length, 6);
+  assert.equal(hasAppPin('u1', mockStorage), true);
+  assert.equal(hasPinRecoveryCode('u1', mockStorage), true);
+  assert.equal(hasPinSecurityKeyword('u1', mockStorage), true);
+  assert.equal(getPinSecurityQuestion('u1', mockStorage), 'Nama kucing pertama');
+  assert.equal(getAppPinDigits('u1', mockStorage), 4);
+  assert.equal(await verifyAppPin('u1', '2580', mockStorage), true);
+  assert.equal(await verifyAppPin('u1', '1111', mockStorage), false);
+  assert.equal(await verifyPinRecoveryCode('u1', recoveryCode.toLowerCase(), mockStorage), true);
+  assert.equal(await verifyPinRecoveryCode('u1', 'ZZZZZZ', mockStorage), false);
+  assert.equal(await verifyPinSecurityKeyword('u1', 'mochi   putih', mockStorage), true);
+  assert.equal(await verifyPinSecurityKeyword('u1', 'kucing lain', mockStorage), false);
+  assert.equal(hasAppPin('u2', mockStorage), false);
+
+  clearAppPin('u1', mockStorage, mockStorage);
+  assert.equal(hasAppPin('u1', mockStorage), false);
+});
+
+test('recurringTx evaluates monthly/weekly due status and marks recorded period cleanly', async () => {
+  const {
+    addRecurringRule,
+    getDueRecurringRules,
+    getPeriodKeyForRule,
+    updateRecurringRule,
+  } = await import('./recurringTx');
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  const rules = addRecurringRule(
+    'u1',
+    {
+      title: 'Gaji Bulanan',
+      type: 'income',
+      amount: 7500000,
+      categoryId: 'cat-gaji',
+      walletId: 'wal-bca',
+      frequency: 'monthly',
+      dayOfMonth: 25,
+      weekday: 1,
+      note: 'Gaji kantor',
+      active: true,
+    },
+    mockStorage
+  );
+
+  assert.equal(getDueRecurringRules(rules, '2026-12-20').length, 0);
+  assert.equal(getDueRecurringRules(rules, '2026-12-25').length, 1);
+
+  const periodKey = getPeriodKeyForRule(rules[0], '2026-12-25');
+  const updated = updateRecurringRule(
+    'u1',
+    rules[0].id,
+    { lastRecordedPeriod: periodKey },
+    mockStorage
+  );
+  assert.equal(getDueRecurringRules(updated, '2026-12-26').length, 0);
+  assert.equal(getDueRecurringRules(updated, '2027-01-25').length, 1);
+});
+
+test('csvImport parses semicolon/comma CSVs, detects columns, and converts debit/credit rows', async () => {
+  const { parseCsvText, autoDetectCsvMapping, buildImportedTransactionsFromCsv } = await import(
+    './csvImport'
+  );
+  const raw = [
+    'Tanggal;Keterangan;Debit;Kredit;Kategori',
+    '19/12/2026;Makan Siang;Rp 45.000;;Makanan',
+    '20/12/2026;Bonus Proyek;;1.500.000;Bonus',
+  ].join('\n');
+
+  const table = parseCsvText(raw);
+  assert.equal(table.delimiter, ';');
+  assert.equal(table.rows.length, 2);
+
+  const mapping = autoDetectCsvMapping(table.headers);
+  const preview = buildImportedTransactionsFromCsv(table.rows, mapping, {
+    wallets: [{ id: 'w1', name: 'BCA', type: 'bank', balance: 0, icon: 'logo-bca', color: '#0284C7' }],
+    categories: [
+      { id: 'c1', name: 'Makanan & Minuman', type: 'expense', icon: 'utensils', color: '#EA580C' },
+      { id: 'c2', name: 'Bonus & THR', type: 'income', icon: 'award', color: '#10B981' },
+    ],
+    defaultWalletId: 'w1',
+    defaultExpenseCategoryId: 'c1',
+    defaultIncomeCategoryId: 'c2',
+  });
+
+  assert.equal(preview.length, 2);
+  assert.equal(preview[0].valid, true);
+  assert.equal(preview[0].transaction?.date, '2026-12-19');
+  assert.equal(preview[0].transaction?.type, 'expense');
+  assert.equal(preview[0].transaction?.amount, 45000);
+  assert.equal(preview[1].valid, true);
+  assert.equal(preview[1].transaction?.type, 'income');
+  assert.equal(preview[1].transaction?.amount, 1500000);
+});
+
+test('computeCategoryComparison compares current vs previous month expenses accurately', async () => {
+  const { computeCategoryComparison } = await import('./finance');
+  const txs = [
+    {
+      id: 't1',
+      type: 'expense' as const,
+      amount: 100000,
+      categoryId: 'c1',
+      walletId: 'w1',
+      date: '2026-11-10',
+      note: 'Makan Nov',
+      createdAt: '2026-11-10T10:00:00Z',
+    },
+    {
+      id: 't2',
+      type: 'expense' as const,
+      amount: 150000,
+      categoryId: 'c1',
+      walletId: 'w1',
+      date: '2026-12-10',
+      note: 'Makan Des',
+      createdAt: '2026-12-10T10:00:00Z',
+    },
+  ];
+  const cats = [{ id: 'c1', name: 'Makan', type: 'expense' as const, icon: 'utensils' as const, color: '#EA580C' }];
+  const cmp = computeCategoryComparison(txs, cats, '2026-12', 'expense');
+  assert.equal(cmp.length, 1);
+  assert.equal(cmp[0].diffAmount, 50000);
+  assert.equal(cmp[0].diffPercent, 50);
+});
+
+test('reminders tracks backup history, snooze dismissal, and due-date notification preference', async () => {
+  const {
+    recordBackupCompleted,
+    getLastBackupAt,
+    dismissBackupReminder,
+    shouldShowBackupReminder,
+    getDueNotificationEnabled,
+    setDueNotificationEnabled,
+  } = await import('./reminders');
+
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+
+  const t0 = 1_760_000_000_000;
+  const DAY = 24 * 60 * 60 * 1000;
+
+  // Fewer than 3 transactions -> do not show reminder
+  assert.equal(shouldShowBackupReminder('u1', 2, true, t0, mockStorage), false);
+  // >= 3 transactions and no backup yet -> show reminder
+  assert.equal(shouldShowBackupReminder('u1', 5, true, t0, mockStorage), true);
+
+  // Dismiss snoozes for 7 days
+  dismissBackupReminder('u1', t0, mockStorage);
+  assert.equal(shouldShowBackupReminder('u1', 5, true, t0 + 2 * DAY, mockStorage), false);
+  assert.equal(shouldShowBackupReminder('u1', 5, true, t0 + 8 * DAY, mockStorage), true);
+
+  // Record backup completion clears need until threshold (7d guest / 30d signed-in)
+  recordBackupCompleted('u1', t0 + 8 * DAY, mockStorage);
+  assert.equal(getLastBackupAt('u1', mockStorage), t0 + 8 * DAY);
+  assert.equal(shouldShowBackupReminder('u1', 5, true, t0 + 12 * DAY, mockStorage), false);
+  assert.equal(shouldShowBackupReminder('u1', 5, true, t0 + 16 * DAY, mockStorage), true);
+  assert.equal(shouldShowBackupReminder('u1', 5, false, t0 + 16 * DAY, mockStorage), false);
+  assert.equal(shouldShowBackupReminder('u1', 5, false, t0 + 39 * DAY, mockStorage), true);
+
+  // Due notification toggle
+  assert.equal(getDueNotificationEnabled('u1', mockStorage), false);
+  setDueNotificationEnabled('u1', true, mockStorage);
+  assert.equal(getDueNotificationEnabled('u1', mockStorage), true);
+  setDueNotificationEnabled('u1', false, mockStorage);
+  assert.equal(getDueNotificationEnabled('u1', mockStorage), false);
+});
+
+test('proFeatures computes hidden wallets, rollover budgets, Net Worth, health metrics, event tags, and even splits', async () => {
+  const {
+    loadHiddenWalletIds,
+    toggleHiddenWalletId,
+    loadRolloverCategoryIds,
+    toggleRolloverCategoryId,
+    computeBudgetStatusesWithRollover,
+    computeNetWorthSnapshot,
+    computeNetWorthTrend,
+    computeFinancialHealthMetrics,
+    extractEventTagsFromNote,
+    appendEventTagToNote,
+    listAllEventTags,
+    computeEventTagSummaries,
+    computeEvenSplitAmounts,
+  } = await import('./proFeatures');
+
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  assert.deepEqual(loadHiddenWalletIds('u1', mockStorage), []);
+  toggleHiddenWalletId('u1', 'wal-darurat', true, mockStorage);
+  assert.deepEqual(loadHiddenWalletIds('u1', mockStorage), ['wal-darurat']);
+  assert.deepEqual(loadHiddenWalletIds('u2', mockStorage), []);
+
+  toggleRolloverCategoryId('u1', 'cat-makan', true, mockStorage);
+  assert.deepEqual(loadRolloverCategoryIds('u1', mockStorage), ['cat-makan']);
+
+  const fixture = createFixture();
+  fixture.wallets.push({
+    id: 'wal-darurat',
+    name: 'Dana Darurat',
+    type: 'savings',
+    balance: 10000000,
+    icon: 'piggy-bank',
+    color: '#7C3AED',
+  });
+  fixture.bills = [
+    { id: 'bl1', name: 'Internet', amount: 300000, categoryId: 'cat-tagihan', walletId: 'wal-bca', dueDay: 20 },
+    { id: 'bl2', name: 'Air', amount: 150000, categoryId: 'cat-tagihan', walletId: 'wal-bca', dueDay: 5, lastPaidMonth: '2026-12' },
+  ];
+  fixture.debts = [
+    { id: 'd1', personName: 'Budi', kind: 'debt', amount: 1000000, dueDate: '2026-12-28', note: '', isPaid: false },
+    { id: 'd2', personName: 'Siti', kind: 'receivable', amount: 2500000, dueDate: '2026-12-29', note: '', isPaid: false },
+  ];
+
+  // Rollover budget: Nov cat-makan spent 1.385M of 2M limit (+615k left) -> Dec limit 1M becomes 1.615M
+  const rolloverStatuses = computeBudgetStatusesWithRollover(
+    [
+      { id: 'b-nov', categoryId: 'cat-makan', monthKey: '2026-11', limit: 2000000 },
+      { id: 'b-dec', categoryId: 'cat-makan', monthKey: '2026-12', limit: 1000000 },
+    ],
+    fixture.transactions,
+    fixture.categories,
+    '2026-12',
+    ['cat-makan']
+  );
+  assert.equal(rolloverStatuses.length, 1);
+  assert.equal(rolloverStatuses[0].baseLimit, 1000000);
+  assert.equal(rolloverStatuses[0].rolloverCarryover, 615000);
+  assert.equal(rolloverStatuses[0].effectiveLimit, 1615000);
+
+  // Net worth: 26.275M assets + 2.5M receivables - 1M debt = 27.775M
+  const nw = computeNetWorthSnapshot(fixture.wallets, fixture.debts);
+  assert.equal(nw.totalWalletAssets, 26275000);
+  assert.equal(nw.totalReceivables, 2500000);
+  assert.equal(nw.totalDebts, 1000000);
+  assert.equal(nw.netWorth, 27775000);
+
+  const nwTrend = computeNetWorthTrend(fixture.wallets, fixture.transactions, fixture.debts, '2026-12', 3);
+  assert.equal(nwTrend.length, 3);
+  assert.equal(nwTrend[2].monthKey, '2026-12');
+  assert.equal(nwTrend[2].netWorth, 27775000);
+  // End of Oct (before Nov +13.75M income and -4.592M expense): wallet assets lower by 9.158M
+  assert.equal(nwTrend[0].walletAssets, 26275000 - 9158000);
+
+  // Financial health metrics (4 indicators)
+  const health = computeFinancialHealthMetrics({
+    wallets: fixture.wallets,
+    transactions: fixture.transactions,
+    budgets: [{ id: 'b-nov', categoryId: 'cat-makan', monthKey: '2026-11', limit: 2000000 }],
+    categories: fixture.categories,
+    debts: fixture.debts,
+    selectedMonth: '2026-11',
+    rolloverCategoryIds: [],
+  });
+  assert.equal(health.length, 4);
+  assert.equal(health[0].level, 'healthy'); // 67% savings rate
+  assert.equal(health[2].level, 'healthy'); // debt 1M / 26.275M = 4% <= 30%
+
+  // Event tag parsing, appending, listing & summarizing
+  const noteWithTag = appendEventTagToNote('Tiket pesawat PP', '#LiburanBali');
+  assert.equal(noteWithTag, 'Tiket pesawat PP #LiburanBali');
+  assert.deepEqual(extractEventTagsFromNote(noteWithTag), ['#LiburanBali']);
+  assert.equal(appendEventTagToNote(noteWithTag, '#liburanbali'), noteWithTag);
+
+  const taggedTxs = [
+    ...fixture.transactions,
+    {
+      id: 'tx-ev-1',
+      type: 'expense' as const,
+      amount: 1200000,
+      categoryId: 'cat-hiburan',
+      walletId: 'wal-bca',
+      date: '2026-12-01',
+      note: 'Hotel #LiburanBali',
+      createdAt: '2026-12-01T10:00:00Z',
+    },
+    {
+      id: 'tx-ev-2',
+      type: 'expense' as const,
+      amount: 450000,
+      categoryId: 'cat-makan',
+      walletId: 'wal-gopay',
+      date: '2026-12-03',
+      note: 'Makan malam #LiburanBali',
+      createdAt: '2026-12-03T19:00:00Z',
+    },
+  ];
+  assert.deepEqual(listAllEventTags(taggedTxs), ['#LiburanBali']);
+  const evSummaries = computeEventTagSummaries(taggedTxs, 'all');
+  assert.equal(evSummaries.length, 1);
+  assert.equal(evSummaries[0].expenseTotal, 1650000);
+  assert.equal(evSummaries[0].txCount, 2);
+
+  // Even split remainder rounding
+  assert.deepEqual(computeEvenSplitAmounts(100000, 3), [33334, 33333, 33333]);
+});
+
+test('plusFeatures compares Snowball vs Avalanche debt payoff and formats WhatsApp split bill text', async () => {
+  const {
+    simulateDebtPayoff,
+    compareSnowballVsAvalanche,
+    buildSplitBillWhatsAppText,
+  } = await import('./plusFeatures');
+
+  // Debt Payoff Simulator: Snowball vs Avalanche
+  const sampleDebts = [
+    {
+      id: 'd-small-low',
+      name: 'Cicilan HP',
+      balance: 2000000,
+      annualRatePct: 0,
+      minMonthlyPayment: 200000,
+    },
+    {
+      id: 'd-med-high',
+      name: 'Kartu Kredit',
+      balance: 6000000,
+      annualRatePct: 24,
+      minMonthlyPayment: 300000,
+    },
+    {
+      id: 'd-large-mid',
+      name: 'KTA Bank',
+      balance: 10000000,
+      annualRatePct: 12,
+      minMonthlyPayment: 400000,
+    },
+  ];
+
+  const sb = simulateDebtPayoff(sampleDebts, 600000, 'snowball');
+  const av = simulateDebtPayoff(sampleDebts, 600000, 'avalanche');
+  assert.equal(sb.cappedUnpaid, false);
+  assert.equal(av.cappedUnpaid, false);
+  // Snowball pays smallest debt first
+  assert.equal(sb.payoffOrder[0].id, 'd-small-low');
+  // Avalanche pays highest-interest debt first or saves strictly more total interest
+  assert.ok(
+    av.totalInterestPaid < sb.totalInterestPaid,
+    `Expected avalanche interest (${av.totalInterestPaid}) < snowball (${sb.totalInterestPaid})`
+  );
+
+  const cmp = compareSnowballVsAvalanche(sampleDebts, 600000);
+  assert.equal(cmp.recommended, 'avalanche');
+  assert.ok(cmp.avalancheInterestSaved > 0);
+  assert.ok(cmp.avalancheMonthsSaved > 0);
+
+  // Shareable Split Bill WhatsApp Formatter
+  const waText = buildSplitBillWhatsAppText({
+    title: 'Makan Malam Tim',
+    date: '2026-12-20',
+    totalAmount: 300000,
+    myShare: 100000,
+    participants: [
+      { name: 'Budi', amount: 100000, statusLabel: 'Belum transfer' },
+      { name: 'Sari', amount: 100000 },
+    ],
+    paymentWallet: { name: 'BCA', accountNumber: '1234567890' },
+    paymentNote: 'Kirim sebelum Jumat ya',
+  });
+  assert.ok(waText.includes('Makan Malam Tim'));
+  assert.ok(waText.includes('Budi'));
+  assert.ok(waText.includes('BCA — 1234567890'));
+  assert.ok(waText.includes('Kirim sebelum Jumat ya'));
+
+  // Debt & Receivable WhatsApp Formatter
+  const receivableWa = buildSplitBillWhatsAppText({
+    cardKind: 'receivable',
+    personName: 'Koko',
+    title: 'Pinjam modal usaha',
+    date: '2026-12-26',
+    dueDateLabel: 'Jatuh tempo 26 Des 2026',
+    totalAmount: 2500000,
+    paidAmount: 500000,
+    remainingAmount: 2000000,
+    isPaid: false,
+    participants: [{ name: 'Koko', amount: 2000000, statusLabel: 'Cicilan berjalan' }],
+    paymentWallet: { name: 'BCA', accountNumber: '1234567890' },
+  });
+  assert.ok(receivableWa.includes('*Catatan Piutang: Koko*'));
+  assert.ok(receivableWa.includes('Keterangan: Pinjam modal usaha'));
+  assert.ok(receivableWa.includes('Jatuh Tempo: Jatuh tempo 26 Des 2026'));
+  assert.ok(receivableWa.includes('Sudah Dibayar:'));
+  assert.ok(receivableWa.includes('Sisa Tagihan:'));
+  assert.ok(!receivableWa.includes('Patungan'));
+
+  const paidDebtWa = buildSplitBillWhatsAppText({
+    cardKind: 'debt',
+    personName: 'Rina',
+    title: 'Utang ke Rina',
+    date: '2026-12-20',
+    totalAmount: 1000000,
+    paidAmount: 1000000,
+    remainingAmount: 0,
+    isPaid: true,
+    participants: [{ name: 'Rina', amount: 0, statusLabel: 'Lunas' }],
+  });
+  assert.ok(paidDebtWa.includes('*Catatan Utang: Rina*'));
+  assert.ok(paidDebtWa.includes('Status: *LUNAS*'));
+});
+
+test('plusFeatures manages Subscription Audit renewal math, due status, and Smart Rules auto-matching', async () => {
+  const {
+    loadSubscriptions,
+    addSubscription,
+    updateSubscription,
+    deleteSubscription,
+    advanceSubscriptionRenewalDate,
+    getSubscriptionDueStatus,
+    computeSubscriptionAudit,
+    loadSmartRules,
+    normalizeRuleEventTag,
+    addSmartRule,
+    updateSmartRule,
+    deleteSmartRule,
+    matchSmartRule,
+    applySmartRuleToDraft,
+  } = await import('./plusFeatures');
+  const { buildImportedTransactionsFromCsv } = await import('./csvImport');
+
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+
+  // Date advancing & month-end clamping
+  assert.equal(advanceSubscriptionRenewalDate('2026-01-31', 'monthly'), '2026-02-28');
+  assert.equal(advanceSubscriptionRenewalDate('2026-12-15', 'monthly'), '2027-01-15');
+  assert.equal(advanceSubscriptionRenewalDate('2024-02-29', 'yearly'), '2025-02-28');
+
+  // CRUD Subscriptions
+  addSubscription(
+    'u-sub',
+    {
+      name: 'Netflix',
+      amount: 120000,
+      billingCycle: 'monthly',
+      nextRenewalDate: '2026-12-23',
+      categoryId: 'cat-hiburan',
+      walletId: 'wal-gopay',
+      active: true,
+    },
+    mockStorage
+  );
+  addSubscription(
+    'u-sub',
+    {
+      name: 'iCloud+',
+      amount: 600000,
+      billingCycle: 'yearly',
+      nextRenewalDate: '2026-12-20',
+      categoryId: 'cat-tagihan',
+      walletId: 'wal-bca',
+      active: true,
+    },
+    mockStorage
+  );
+  const subsAfterPaused = addSubscription(
+    'u-sub',
+    {
+      name: 'Spotify',
+      amount: 55000,
+      billingCycle: 'monthly',
+      nextRenewalDate: '2026-12-18',
+      categoryId: 'cat-hiburan',
+      walletId: 'wal-gopay',
+      active: false,
+    },
+    mockStorage
+  );
+  assert.equal(subsAfterPaused.length, 3);
+  assert.equal(loadSubscriptions('u-sub', mockStorage).length, 3);
+
+  const audit = computeSubscriptionAudit(subsAfterPaused, '2026-12-20');
+  assert.equal(audit.activeCount, 2);
+  assert.equal(audit.pausedCount, 1);
+  assert.equal(audit.monthlyEquivalent, 120000 + Math.round(600000 / 12)); // 170,000
+  assert.equal(audit.annualTotal, 120000 * 12 + 600000); // 2,040,000
+  assert.equal(audit.dueSoonCount, 2);
+  assert.equal(audit.dueSoonItems[0].name, 'iCloud+');
+
+  assert.equal(getSubscriptionDueStatus(subsAfterPaused[0], '2026-12-20').status, 'paused');
+  assert.equal(getSubscriptionDueStatus(subsAfterPaused[1], '2026-12-20').status, 'today');
+  assert.equal(getSubscriptionDueStatus(subsAfterPaused[2], '2026-12-20').status, 'soon');
+  assert.equal(getSubscriptionDueStatus(subsAfterPaused[2], '2026-12-25').status, 'overdue');
+
+  const netflixId = subsAfterPaused[2].id;
+  const updatedSubs = updateSubscription('u-sub', netflixId, { amount: 150000 }, mockStorage);
+  assert.equal(updatedSubs.find((s) => s.id === netflixId)?.amount, 150000);
+  const afterDeleteSubs = deleteSubscription('u-sub', netflixId, mockStorage);
+  assert.equal(afterDeleteSubs.length, 2);
+
+  // Smart Rules CRUD & keyword matching
+  assert.equal(normalizeRuleEventTag('  liburan_bali! '), '#liburan_bali');
+  assert.equal(normalizeRuleEventTag('#a'), undefined);
+
+  addSmartRule(
+    'u-rule',
+    {
+      keyword: 'gojek, grab',
+      type: 'expense',
+      categoryId: 'cat-transport',
+      walletId: 'wal-gopay',
+      eventTag: 'Komuter',
+      active: true,
+    },
+    mockStorage
+  );
+  const rules = addSmartRule(
+    'u-rule',
+    {
+      keyword: 'gojek food, gofood',
+      type: 'expense',
+      categoryId: 'cat-makan',
+      walletId: 'wal-gopay',
+      active: true,
+    },
+    mockStorage
+  );
+  assert.equal(loadSmartRules('u-rule', mockStorage).length, 2);
+
+  // Longest matching token wins ("gojek food" over "gojek")
+  const foodMatch = matchSmartRule('Pesan Gojek Food siang', rules, 'expense');
+  assert.equal(foodMatch?.matchedToken, 'gojek food');
+  assert.equal(foodMatch?.rule.categoryId, 'cat-makan');
+
+  const rideMatch = matchSmartRule('Naik Gojek ke kantor', rules, 'expense');
+  assert.equal(rideMatch?.matchedToken, 'gojek');
+  assert.equal(rideMatch?.rule.categoryId, 'cat-transport');
+
+  assert.equal(matchSmartRule('Naik Gojek ke kantor', rules, 'income'), null);
+  assert.equal(matchSmartRule('Naik Gojek ke kantor', rules, 'transfer'), null);
+
+  const fixture = createFixture();
+  const applied = applySmartRuleToDraft(
+    {
+      type: 'expense',
+      categoryId: 'cat-lainnya-out',
+      walletId: 'wal-bca',
+      note: 'Naik Grab ke stasiun',
+    },
+    rules,
+    fixture.categories,
+    fixture.wallets
+  );
+  assert.equal(applied.categoryId, 'cat-transport');
+  assert.equal(applied.walletId, 'wal-gopay');
+  assert.equal(applied.note, 'Naik Grab ke stasiun #Komuter');
+
+  // Toggle paused rule and delete rule
+  const ruleFoodId = rules[0].id;
+  const pausedRules = updateSmartRule('u-rule', ruleFoodId, { active: false }, mockStorage);
+  assert.equal(matchSmartRule('Pesan Gojek Food siang', pausedRules, 'expense')?.matchedToken, 'gojek');
+  const remainingRules = deleteSmartRule('u-rule', ruleFoodId, mockStorage);
+  assert.equal(remainingRules.length, 1);
+
+  // CSV Import with Smart Rules
+  const csvRows = [
+    ['2026-12-10', 'expense', '35000', '', 'Grab ke kantor'],
+    ['2026-12-11', 'expense', '120000', 'Belanja', 'Alfamart belanja bulanan'],
+  ];
+  const csvPreview = buildImportedTransactionsFromCsv(
+    csvRows,
+    {
+      dateCol: 0,
+      typeCol: 1,
+      amountCol: 2,
+      debitCol: -1,
+      creditCol: -1,
+      categoryCol: 3,
+      walletCol: -1,
+      noteCol: 4,
+    },
+    {
+      wallets: fixture.wallets,
+      categories: fixture.categories,
+      defaultWalletId: 'wal-bca',
+      defaultExpenseCategoryId: 'cat-lainnya-out',
+      defaultIncomeCategoryId: 'cat-lainnya-in',
+      smartRules: remainingRules,
+    }
+  );
+  assert.equal(csvPreview[0].valid, true);
+  assert.equal(csvPreview[0].matchedRuleKeyword, 'grab');
+  assert.equal(csvPreview[0].transaction?.categoryId, 'cat-transport');
+  assert.equal(csvPreview[0].transaction?.walletId, 'wal-gopay');
+  assert.equal(csvPreview[0].transaction?.note, 'Grab ke kantor #Komuter');
+  assert.equal(csvPreview[1].valid, true);
+  assert.equal(csvPreview[1].matchedRuleKeyword, undefined);
+});
+
+
 
